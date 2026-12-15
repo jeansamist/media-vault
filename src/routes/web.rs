@@ -66,7 +66,7 @@ pub fn routes(route: &mut Router) {
 
             route
                 .post("/probes", probes::store)
-                .middleware(Timeout::after(3.minutes()));
+                .middleware(Timeout::none());
             route.post("/imports", imports::store);
 
             route.get("/settings", settings::edit);

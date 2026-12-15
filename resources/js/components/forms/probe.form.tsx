@@ -42,7 +42,7 @@ const ProbeForm = ({ onResult }: { onResult: (probe: Probe) => void }) => {
                     name="url"
                     label="Link to the page with the video"
                     placeholder="https://"
-                    description="YouTube, Vimeo, X, TikTok, news sites, embedded players, or a direct video link. Reading the page can take up to a minute."
+                    description="YouTube, Vimeo, X, TikTok, news sites, embedded players, or a direct video link. Some pages take a few minutes to read."
                     inputProps={{ type: 'url', inputMode: 'url', autoFocus: true, autoComplete: 'off' }}
                 />
                 <SubmitButton className="self-start">

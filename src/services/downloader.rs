@@ -64,7 +64,8 @@ pub async fn probe(url: &str) -> laravel::Result<Result<Probe, String>> {
     let response = api()?
         .post("/api/v1/probes")
         .json(json!({ "url": url }))
-        .timeout(3.minutes())
+        // Some pages take minutes to read; the probe has no limit of its own.
+        .timeout(24.hours())
         .await?;
 
     if response.status() == 422 {

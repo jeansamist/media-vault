@@ -13,8 +13,8 @@ downloader also needs `yt-dlp`.
 ## Get started
 
 ```bash
-git clone --recurse-submodules <vault-repo-url>   # with the downloader
-# or: git clone <vault-repo-url>                   # vault only; add the downloader later
+git clone --recurse-submodules https://github.com/jeansamist/media-vault.git  # with the downloader
+# or: git clone https://github.com/jeansamist/media-vault.git                   # vault only; add the downloader later
 
 npm run setup      # both apps: .env, keys, packages, databases, Python tools, shared API token
 npm run dev:all    # vault on http://localhost:8001, downloader on http://localhost:8000
@@ -22,13 +22,13 @@ npm run dev:all    # vault on http://localhost:8001, downloader on http://localh
 
 The first visit asks for your profile name and password. There's only one profile.
 
-| Command | What it does |
-| --- | --- |
-| `npm run setup` | One-time setup of the vault and, if present, the downloader. Safe to re-run. |
-| `npm run dev:all` | Runs both apps (or the vault alone if the downloader isn't there). |
-| `npm run dev` | Runs the vault only. |
-| `npm run downloader:init` | Fetches the downloader submodule into `video-downloader/`. |
-| `npm run downloader:update` | Updates the downloader to its latest commit. |
+| Command                     | What it does                                                                 |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `npm run setup`             | One-time setup of the vault and, if present, the downloader. Safe to re-run. |
+| `npm run dev:all`           | Runs both apps (or the vault alone if the downloader isn't there).           |
+| `npm run dev`               | Runs the vault only.                                                         |
+| `npm run downloader:init`   | Fetches the downloader submodule into `video-downloader/`.                   |
+| `npm run downloader:update` | Updates the downloader to its latest commit.                                 |
 
 ## The video downloader
 

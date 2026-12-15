@@ -93,7 +93,6 @@ pub async fn store(
 pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
     laravel::abort_unless(!media.is_trashed(), 404)?;
     let secret = keyring::current(&session).or_abort(401)?;
-    let related = Catalog::load(&secret).await?.related(media.id, 16);
 
     let trail = match media.folder_id {
         Some(id) => match Folder::find(id).await? {
@@ -108,9 +107,13 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
         _ => (None, None),
     };
 
+    // Stepping through photos asks for just the photo; the suggestions stay as they were.
+    let id = media.id;
+    let related = inertia::lazy(async move || Ok::<_, laravel::Error>(Catalog::load(&secret).await?.related(id, 16)));
+
     Ok(inertia::render(
         "Media/Show",
-        props! { media, related, trail, folders, previous, next },
+        props! { media, related => related, trail, folders, previous, next },
     ))
 }
 

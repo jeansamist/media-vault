@@ -13,6 +13,8 @@ interface MediaThumbProps {
     preview?: boolean;
     /** The picture people see first: fetched eagerly, ahead of everything else. */
     priority?: boolean;
+    /** `contain` shows the whole picture at its own shape inside the frame; `cover` fills it. */
+    fit?: 'cover' | 'contain';
 }
 
 /** How long the pointer rests before a hover preview is fetched, so sweeping across a grid fetches nothing. */
@@ -26,7 +28,15 @@ const settled = (image: HTMLImageElement | null) => Boolean(image?.complete && i
  * then fades in; falls back to the kind's icon when there is none (documents,
  * or analysis pending).
  */
-const MediaThumb = ({ media, className, showDuration = true, preview = true, priority = false }: MediaThumbProps) => {
+const MediaThumb = ({
+    media,
+    className,
+    showDuration = true,
+    preview = true,
+    priority = false,
+    fit = 'cover',
+}: MediaThumbProps) => {
+    const fitClass = fit === 'contain' ? 'object-contain' : 'object-cover';
     const src = hasThumbnail(media) ? thumbnailUrl(media) : null;
     const [failed, setFailed] = useState<string | null>(null);
     const [loaded, setLoaded] = useState<string | null>(null);
@@ -64,7 +74,7 @@ const MediaThumb = ({ media, className, showDuration = true, preview = true, pri
 
     return (
         <div
-            className={cn('relative overflow-hidden bg-muted', className)}
+            className={cn('relative overflow-hidden', fit === 'contain' ? 'bg-black' : 'bg-muted', className)}
             onPointerEnter={startPreview}
             onPointerLeave={stopPreview}
             onFocus={startPreview}
@@ -88,7 +98,8 @@ const MediaThumb = ({ media, className, showDuration = true, preview = true, pri
                         onLoad={() => setLoaded(src)}
                         onError={() => setFailed(src)}
                         className={cn(
-                            'size-full object-cover transition-opacity duration-300 motion-reduce:transition-none',
+                            'size-full transition-opacity duration-300 motion-reduce:transition-none',
+                            fitClass,
                             loaded === src ? 'opacity-100' : 'opacity-0',
                         )}
                     />
@@ -109,7 +120,7 @@ const MediaThumb = ({ media, className, showDuration = true, preview = true, pri
                         onLoad={() => setPreviewReady(true)}
                         onError={() => setPreviewFailed(true)}
                         className={cn(
-                            'absolute inset-0 size-full object-cover transition-opacity duration-200',
+                            cn('absolute inset-0 size-full transition-opacity duration-200', fitClass),
                             previewReady ? 'opacity-100' : 'opacity-0',
                         )}
                     />
@@ -126,7 +137,10 @@ const MediaThumb = ({ media, className, showDuration = true, preview = true, pri
                         onPlaying={() => setPreviewReady(true)}
                         onError={() => setPreviewAsImage(true)}
                         className={cn(
-                            'pointer-events-none absolute inset-0 size-full object-cover transition-opacity duration-200',
+                            cn(
+                                'pointer-events-none absolute inset-0 size-full transition-opacity duration-200',
+                                fitClass,
+                            ),
                             previewReady ? 'opacity-100' : 'opacity-0',
                         )}
                     />

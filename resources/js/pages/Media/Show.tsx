@@ -1,4 +1,4 @@
-import { AppShell } from '@/components/app-shell';
+import { AppShell, LinkButton } from '@/components/app-shell';
 import { AppLayout } from '@/layouts/app-layout';
 import { LiveBadge, PageHeader } from '@/components/blocks/page-header/page-header';
 import { MediaForm } from '@/components/forms/media.form';
@@ -32,7 +32,6 @@ import { relativeTime } from '@/lib/time';
 import { useLiveReload } from '@/hooks/use-live-reload';
 import type { Folder, Media } from '@/types/vault';
 import { cn } from '@/lib/utils';
-import { MediaGallery } from '@/components/blocks/gallery/media-bento';
 import { Link, router } from '@inertiajs/react';
 import {
     ChevronLeftIcon,
@@ -181,23 +180,40 @@ export default function Show({ media, related, trail, folders, previous = null, 
                 </div>
             </div>
 
-            <section className="flex flex-col gap-4 pt-2" aria-labelledby="related-heading">
-                <div className="flex flex-wrap items-end justify-between gap-2 border-t pt-6">
-                    <div>
+            <section className="flex flex-col gap-5 border-t pt-8" aria-labelledby="related-heading">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div className="flex flex-col gap-1">
                         <h2
                             id="related-heading"
-                            className="flex items-center gap-2 text-lg font-semibold tracking-tight"
+                            className="flex items-center gap-2 text-xl font-semibold tracking-tight"
                         >
-                            <SparklesIcon className="size-4 text-muted-foreground" /> More like this
+                            More like this
+                            {related.length ? (
+                                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+                                    {related.length}
+                                </span>
+                            ) : null}
                         </h2>
-                        <p className="text-sm text-muted-foreground">
+                        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                            <SparklesIcon className="size-3.5" />
                             {related.length
-                                ? 'Similar look, tags and folder'
+                                ? 'Picked by look, tags and folder'
                                 : 'Suggestions show up as your vault grows.'}
                         </p>
                     </div>
+                    {related.length ? (
+                        <LinkButton href="/feed" variant="outline" size="sm">
+                            Open feed
+                        </LinkButton>
+                    ) : null}
                 </div>
-                {related.length ? <MediaGallery media={related} /> : null}
+                {related.length ? (
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-7 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                        {related.map((item) => (
+                            <RelatedCard key={item.id} media={item} />
+                        ))}
+                    </div>
+                ) : null}
             </section>
 
             <Dialog open={editing} onOpenChange={setEditing}>
@@ -242,6 +258,36 @@ export default function Show({ media, related, trail, folders, previous = null, 
 }
 
 Show.layout = AppLayout;
+
+/** A suggestion: the picture, its length, then the title and a line about it. */
+const RelatedCard = ({ media }: { media: Media }) => {
+    const Icon = KIND_ICONS[media.kind];
+    const added = relativeTime(media.created_at);
+    const details = [KIND_NAMES[media.kind], added, media.tags[0] ? `#${media.tags[0]}` : null].filter(Boolean);
+
+    return (
+        <Link href={`/media/${media.id}`} prefetch className="group flex min-w-0 flex-col gap-3 outline-none">
+            <div className="overflow-hidden rounded-xl ring-offset-2 ring-offset-background transition group-hover:ring-2 group-hover:ring-primary/40 group-focus-visible:ring-[3px] group-focus-visible:ring-ring/50">
+                <MediaThumb
+                    media={media}
+                    fit="contain"
+                    className="aspect-video transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none"
+                />
+            </div>
+            <div className="flex min-w-0 gap-3">
+                <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                    <Icon className="size-4" />
+                </span>
+                <div className="flex min-w-0 flex-col gap-1">
+                    <span className="line-clamp-2 text-sm leading-snug font-medium group-hover:text-primary">
+                        {media.title}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">{details.join(' · ')}</span>
+                </div>
+            </div>
+        </Link>
+    );
+};
 
 const KIND_NAMES: Record<Media['kind'], string> = {
     video: 'Video',
@@ -303,7 +349,7 @@ const ImageViewer = ({ media, previous, next }: { media: Media; previous: number
             const to = event.key === 'ArrowLeft' ? previous : event.key === 'ArrowRight' ? next : null;
             if (to === null) return;
             event.preventDefault();
-            router.visit(`/media/${to}`, { preserveScroll: true });
+            router.visit(`/media/${to}`, STEP);
         };
         window.addEventListener('keydown', keyboard);
         return () => window.removeEventListener('keydown', keyboard);
@@ -324,18 +370,27 @@ const ImageViewer = ({ media, previous, next }: { media: Media; previous: number
     }, [media]);
 
     return (
-        <div className="group relative flex items-center justify-center overflow-hidden rounded-2xl bg-muted">
+        // A fixed stage, so stepping between tall and wide photos doesn't resize the page.
+        <div className="group relative flex h-[min(78svh,52rem)] items-center justify-center overflow-hidden rounded-2xl bg-black">
             <img
+                key={media.id}
                 src={streamUrl(media)}
                 alt={media.title}
                 decoding="async"
                 fetchPriority="high"
-                className="max-h-[78svh] w-auto object-contain"
+                className="size-full object-contain"
             />
             <PhotoArrow to={previous} side="left" />
             <PhotoArrow to={next} side="right" />
         </div>
     );
+};
+
+/** Moving between photos keeps "More like this" as it is instead of recomputing it. */
+const STEP: { only: string[]; preserveScroll: boolean; preserveState: boolean } = {
+    only: ['media', 'previous', 'next', 'trail'],
+    preserveScroll: true,
+    preserveState: true,
 };
 
 const PhotoArrow = ({ to, side }: { to: number | null; side: 'left' | 'right' }) => {
@@ -344,8 +399,7 @@ const PhotoArrow = ({ to, side }: { to: number | null; side: 'left' | 'right' })
     return (
         <Link
             href={`/media/${to}`}
-            prefetch
-            preserveScroll
+            {...STEP}
             aria-label={side === 'left' ? 'Previous photo' : 'Next photo'}
             className={cn(
                 'absolute top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition hover:bg-black/65 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100',

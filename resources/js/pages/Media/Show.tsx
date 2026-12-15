@@ -436,7 +436,7 @@ const Filmstrip = ({ media, before, after }: { media: Media; before: Media[]; af
     return (
         <div
             ref={strip}
-            className="relative -mx-1 flex gap-2 overflow-x-auto px-1 py-1 [mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="relative -mx-1 flex items-end gap-2 overflow-x-auto px-1 pt-5 pb-1 [mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
             {items.map((item) =>
                 item.id === media.id ? (
@@ -454,7 +454,7 @@ const Filmstrip = ({ media, before, after }: { media: Media; before: Media[]; af
                         href={`/media/${item.id}`}
                         {...STEP}
                         title={item.title}
-                        className="shrink-0 overflow-hidden rounded-lg opacity-55 transition hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                        className="shrink-0 origin-bottom overflow-hidden rounded-lg opacity-55 transition duration-200 ease-out hover:z-10 hover:scale-[1.3] hover:opacity-100 has-[+:hover]:scale-[1.12] has-[+:hover]:opacity-80 [:hover+&]:scale-[1.12] [:hover+&]:opacity-80 focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                     >
                         <MediaThumb media={item} preview={false} showDuration={false} className="aspect-video h-14" />
                     </Link>
@@ -492,7 +492,14 @@ const SwipeStage = ({
     const [width, setWidth] = useState(0);
     const [offset, setOffset] = useState(0);
     const [animating, setAnimating] = useState(false);
-    const drag = useRef<{ x: number; y: number; locked: boolean | null } | null>(null);
+    const drag = useRef<{
+        x: number;
+        y: number;
+        locked: boolean | null;
+        lastX: number;
+        lastT: number;
+        speed: number;
+    } | null>(null);
     const wheel = useRef<number | null>(null);
 
     useEffect(() => {
@@ -534,6 +541,12 @@ const SwipeStage = ({
     /** 0 in the middle, 1 one step away. */
     const distance = (position: number) => Math.min(1, Math.abs(position + offset) / step);
     const motion = cn(animating && 'transition-[transform,opacity] duration-[280ms] ease-out');
+    /** Cover flow: turned towards the middle when away from it, flat in it. */
+    const pose = (position: number) => {
+        const away = distance(position);
+        const towards = position + offset < 0 ? 1 : -1;
+        return `translateX(${position + offset}px) translateZ(${-140 * away}px) rotateY(${towards * 32 * away}deg)`;
+    };
 
     const side = (item: Media, which: 'previous' | 'next') => {
         const position = which === 'previous' ? -step : step;
@@ -550,8 +563,9 @@ const SwipeStage = ({
                 style={{
                     left: centre,
                     width: slot,
-                    opacity: 1 - 0.65 * away,
-                    transform: `translateX(${position + offset}px) scale(${1 - 0.08 * away})`,
+                    opacity: 1 - 0.55 * away,
+                    transform: pose(position),
+                    transformOrigin: position < 0 ? 'right center' : 'left center',
                 }}
             >
                 <div
@@ -611,10 +625,17 @@ const SwipeStage = ({
         <SlideContext.Provider value={slide}>
             <div
                 ref={stage}
-                className="relative isolate touch-pan-y overflow-hidden rounded-3xl py-3"
+                className="relative isolate touch-pan-y overflow-hidden rounded-3xl py-3 [perspective:1400px] [transform-style:preserve-3d]"
                 onPointerDown={(event) => {
                     if (event.pointerType === 'mouse') return;
-                    drag.current = { x: event.clientX, y: event.clientY, locked: null };
+                    drag.current = {
+                        x: event.clientX,
+                        y: event.clientY,
+                        locked: null,
+                        lastX: event.clientX,
+                        lastT: event.timeStamp,
+                        speed: 0,
+                    };
                     setAnimating(false);
                 }}
                 onPointerMove={(event) => {
@@ -625,11 +646,18 @@ const SwipeStage = ({
                     // Decide once whether this is a sideways swipe or a page scroll.
                     if (from.locked === null && Math.hypot(dx, dy) > 8) from.locked = Math.abs(dx) > Math.abs(dy);
                     if (from.locked) setOffset(clamp(dx));
+                    const elapsed = event.timeStamp - from.lastT;
+                    if (elapsed > 0) from.speed = (event.clientX - from.lastX) / elapsed;
+                    from.lastX = event.clientX;
+                    from.lastT = event.timeStamp;
                 }}
                 onPointerUp={() => {
                     const from = drag.current;
                     drag.current = null;
-                    if (from?.locked) settle(offset);
+                    if (!from?.locked) return;
+                    // A quick flick goes on even when it travelled only a little.
+                    if (Math.abs(from.speed) > 0.6) slide(from.speed > 0 ? 'previous' : 'next');
+                    else settle(offset);
                 }}
                 onPointerCancel={() => {
                     drag.current = null;
@@ -646,14 +674,23 @@ const SwipeStage = ({
                 }}
             >
                 {/* Ambient light: the current picture, blurred, behind everything. */}
-                {hasThumbnail(media) ? (
-                    <img
-                        aria-hidden
-                        src={thumbnailUrl(media)}
-                        alt=""
-                        className="pointer-events-none absolute inset-0 -z-10 size-full scale-125 object-cover opacity-40 blur-3xl saturate-150 dark:opacity-30"
-                    />
-                ) : null}
+                {/* It follows the drag, blending into the colours of where you are heading. */}
+                {[
+                    { item: media, weight: 1 - distance(0) },
+                    { item: previous, weight: Math.max(0, offset) / step },
+                    { item: next, weight: Math.max(0, -offset) / step },
+                ].map(({ item, weight }) =>
+                    item && hasThumbnail(item) ? (
+                        <img
+                            key={item.id}
+                            aria-hidden
+                            src={thumbnailUrl(item)}
+                            alt=""
+                            className="pointer-events-none absolute inset-0 -z-10 size-full scale-125 animate-in object-cover blur-3xl saturate-150 duration-700 fade-in"
+                            style={{ opacity: 0.45 * weight }}
+                        />
+                    ) : null,
+                )}
                 {previous ? side(previous, 'previous') : null}
                 {next ? side(next, 'next') : null}
                 {previous && width ? arrow('previous') : null}
@@ -662,8 +699,8 @@ const SwipeStage = ({
                     className={cn('relative z-10 mx-auto overflow-hidden rounded-2xl shadow-2xl', motion)}
                     style={{
                         width: width ? slot : undefined,
-                        opacity: 1 - 0.65 * away,
-                        transform: `translateX(${offset}px) scale(${1 - 0.08 * away})`,
+                        opacity: 1 - 0.55 * away,
+                        transform: pose(0),
                     }}
                 >
                     <div className={motion} style={{ transform: `translateX(${-offset * PARALLAX}px)` }}>

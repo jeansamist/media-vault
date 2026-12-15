@@ -336,7 +336,8 @@ export default function Index({
         });
     };
 
-    const browsing = !home && !searching;
+    // Folders, tags and searches all list items the same way; only home has its own layout.
+    const browsing = !home;
     const shown = useMemo(() => (browsing ? sortMedia(grid, sort) : grid), [browsing, grid, sort]);
 
     const title = folder?.name ?? (filters.q ? `“${filters.q}”` : 'Library');
@@ -579,7 +580,7 @@ export default function Index({
                 ) : null}
 
                 {!home && (tags.length || filters.tag) ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 [mask-image:linear-gradient(to_right,black_92%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
                         {filters.tag && !tags.some((tag) => tag.name === filters.tag) ? (
                             <TagChip name={filters.tag} active onClick={() => filter({ tag: null })} />
                         ) : null}

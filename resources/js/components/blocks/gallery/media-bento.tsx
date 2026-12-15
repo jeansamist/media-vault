@@ -108,9 +108,66 @@ const MediaGallery = ({
     </div>
 );
 
+/** Row heights for the justified gallery's sizes, in pixels. */
+const ROW_HEIGHTS = { small: 150, medium: 220, large: 320 } as const;
+type GallerySize = keyof typeof ROW_HEIGHTS;
+
+/** Width over height, kept sane for odd files and defaulted when unknown. */
+const shapeOf = (media: Media) => {
+    const ratio = media.width && media.height ? media.width / media.height : 4 / 3;
+    return Math.min(3, Math.max(0.5, ratio));
+};
+
+/**
+ * A justified photo wall: every picture keeps its shape, each row has one height and
+ * fills the width, and the order is kept. The last row isn't stretched.
+ */
+const JustifiedGallery = ({
+    media,
+    size = 'medium',
+    className,
+    selected = new Set(),
+    onToggle,
+    onTrash,
+}: {
+    media: Media[];
+    size?: GallerySize;
+    className?: string;
+    selected?: Set<number>;
+    onToggle?: (id: number, range: boolean) => void;
+    onTrash?: (id: number) => void;
+}) => {
+    const height = ROW_HEIGHTS[size];
+    return (
+        <div className={cn('flex flex-wrap gap-2 after:grow-[999]', className)}>
+            {media.map((item) => {
+                const ratio = shapeOf(item);
+                return (
+                    <div
+                        key={item.id}
+                        className="relative max-w-full"
+                        style={{ flex: `${ratio} 1 ${Math.round(ratio * height)}px`, aspectRatio: ratio }}
+                    >
+                        <BentoTile
+                            media={item}
+                            large={false}
+                            quiet
+                            className="absolute inset-0"
+                            selected={selected.has(item.id)}
+                            onToggle={onToggle}
+                            onTrash={onTrash}
+                        />
+                    </div>
+                );
+            })}
+        </div>
+    );
+};
+
 const BentoTile = ({
     media,
     large,
+    quiet = false,
     className,
     selected,
     onToggle,
@@ -118,6 +175,8 @@ const BentoTile = ({
 }: {
     media: Media;
     large: boolean;
+    /** Picture first: the title and details appear on hover, the length stays in a corner. */
+    quiet?: boolean;
     className?: string;
     selected: boolean;
     onToggle?: (id: number, range: boolean) => void;
@@ -137,6 +196,8 @@ const BentoTile = ({
                         'group relative size-full gap-0 overflow-hidden rounded-2xl border-none p-0 ring-0',
                         'after:pointer-events-none after:absolute after:inset-0 after:bg-linear-to-b after:from-transparent after:from-60% after:to-gray-950',
                         large && 'after:from-40%',
+                        quiet &&
+                            'rounded-xl after:from-50% after:to-gray-950/90 after:opacity-0 after:transition-opacity after:duration-300 group-hover:after:opacity-100',
                         selected && 'ring-2 ring-primary',
                     )}
                 >
@@ -184,7 +245,18 @@ const BentoTile = ({
                             <PlayIcon className="size-3.5 translate-x-px fill-current" />
                         </span>
                     ) : null}
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col gap-0.5 p-4 text-white">
+                    {quiet && length ? (
+                        <span className="absolute right-2 bottom-2 z-10 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums transition-opacity group-hover:opacity-0">
+                            {length}
+                        </span>
+                    ) : null}
+                    <div
+                        className={cn(
+                            'pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col gap-0.5 p-4 text-white',
+                            quiet &&
+                                'translate-y-1 p-3 opacity-0 transition duration-300 group-hover:translate-y-0 group-hover:opacity-100',
+                        )}
+                    >
                         <span
                             className={cn(
                                 'line-clamp-2 font-medium text-balance',
@@ -213,4 +285,5 @@ const BentoTile = ({
     );
 };
 
-export { MediaBento, MediaGallery, bentoPicks };
+export { JustifiedGallery, MediaBento, MediaGallery, ROW_HEIGHTS, bentoPicks };
+export type { GallerySize };

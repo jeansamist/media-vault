@@ -1,6 +1,13 @@
 import { AppShell, LinkButton, useShell } from '@/components/app-shell';
 import { AppLayout } from '@/layouts/app-layout';
-import { MediaBento, MediaGallery, bentoPicks } from '@/components/blocks/gallery/media-bento';
+import {
+    JustifiedGallery,
+    MediaBento,
+    MediaGallery,
+    bentoPicks,
+    type GallerySize,
+} from '@/components/blocks/gallery/media-bento';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { LiveBadge, PageHeader, type Crumb, type PageTab } from '@/components/blocks/page-header/page-header';
 import { StatCard } from '@/components/blocks/statistics/stat-card';
 import { DeleteFolderDialog, FolderDialog } from '@/components/folder-dialogs';
@@ -12,6 +19,9 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -27,7 +37,11 @@ import { cn } from '@/lib/utils';
 import type { Folder, LibraryFilters, Media, MediaKind, Subfolder, TagCount } from '@/types/vault';
 import { Link, router } from '@inertiajs/react';
 import {
+    ArrowDownUpIcon,
+    CheckCheckIcon,
     FolderIcon,
+    GalleryHorizontalEndIcon,
+    LayoutGridIcon,
     FolderPlusIcon,
     FoldersIcon,
     GlobeIcon,
@@ -75,6 +89,49 @@ const StorageDonut = lazy(() =>
     import('@/components/blocks/charts/library-charts').then((module) => ({ default: module.StorageDonut })),
 );
 
+type FolderView = 'gallery' | 'cards';
+type SortOrder = 'newest' | 'oldest' | 'name' | 'size' | 'length';
+
+const SORTS: { value: SortOrder; label: string }[] = [
+    { value: 'newest', label: 'Newest first' },
+    { value: 'oldest', label: 'Oldest first' },
+    { value: 'name', label: 'Name' },
+    { value: 'size', label: 'Largest first' },
+    { value: 'length', label: 'Longest first' },
+];
+
+const sortMedia = (items: Media[], order: SortOrder) => {
+    if (order === 'newest') return items;
+    const sorted = [...items];
+    switch (order) {
+        case 'oldest':
+            return sorted.reverse();
+        case 'name':
+            return sorted.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+        case 'size':
+            return sorted.sort((a, b) => b.size - a.size);
+        case 'length':
+            return sorted.sort((a, b) => (b.duration ?? 0) - (a.duration ?? 0));
+    }
+};
+
+/** A display choice remembered in this browser. */
+function usePreference<T extends string>(key: string, fallback: T, allowed: readonly T[]) {
+    const [value, setValue] = useState<T>(() => {
+        if (typeof window === 'undefined') return fallback;
+        const stored = window.localStorage.getItem(key) as T | null;
+        return stored && allowed.includes(stored) ? stored : fallback;
+    });
+    const update = useCallback(
+        (next: T) => {
+            setValue(next);
+            window.localStorage.setItem(key, next);
+        },
+        [key],
+    );
+    return [value, update] as const;
+}
+
 export default function Index({
     media: initialMedia,
     has_more: initialHasMore,
@@ -102,6 +159,13 @@ export default function Index({
     const [removing, setRemoving] = useState(false);
     const [selected, setSelected] = useState<Set<number>>(() => new Set());
     const selectionAnchor = useRef<number | null>(null);
+    const [view, setView] = usePreference<FolderView>('vault.folder-view', 'gallery', ['gallery', 'cards']);
+    const [size, setSize] = usePreference<GallerySize>('vault.gallery-size', 'medium', ['small', 'medium', 'large']);
+    const [sort, setSort] = usePreference<SortOrder>(
+        'vault.folder-sort',
+        'newest',
+        SORTS.map((option) => option.value),
+    );
 
     // The observer, keyboard handler and callbacks read these instead of closing
     // over state, so they're created once instead of on every page of results.
@@ -277,6 +341,9 @@ export default function Index({
             only: next.folder === filters.folder ? FILTER_PROPS : undefined,
         });
     };
+
+    const browsing = !home && !searching;
+    const shown = useMemo(() => (browsing ? sortMedia(grid, sort) : grid), [browsing, grid, sort]);
 
     const title = folder?.name ?? (filters.q ? `“${filters.q}”` : 'Library');
     const crumbs: Crumb[] = [
@@ -498,6 +565,22 @@ export default function Index({
                                 <XIcon data-icon="inline-start" /> Clear search
                             </Button>
                         ) : null}
+                        {browsing && grid.length ? (
+                            <FolderToolbar
+                                view={view}
+                                onView={setView}
+                                size={size}
+                                onSize={setSize}
+                                sort={sort}
+                                onSort={setSort}
+                                allSelected={selected.size > 0 && selected.size === grid.length}
+                                onSelectAll={() =>
+                                    setSelected((current) =>
+                                        current.size === grid.length ? new Set() : new Set(grid.map((item) => item.id)),
+                                    )
+                                }
+                            />
+                        ) : null}
                     </div>
                 ) : null}
 
@@ -518,11 +601,19 @@ export default function Index({
                     </div>
                 ) : null}
 
-                {grid.length && !searching ? (
+                {grid.length && home ? (
                     <MediaGallery media={grid} selected={selected} onToggle={toggleSelection} onTrash={trashOne} />
+                ) : grid.length && browsing && view === 'gallery' ? (
+                    <JustifiedGallery
+                        media={shown}
+                        size={size}
+                        selected={selected}
+                        onToggle={toggleSelection}
+                        onTrash={trashOne}
+                    />
                 ) : grid.length ? (
                     <div className={GRID}>
-                        {grid.map((item) => (
+                        {shown.map((item) => (
                             <MediaCard
                                 key={item.id}
                                 media={item}
@@ -728,3 +819,79 @@ const EmptyLibrary = ({
         </Empty>
     );
 };
+
+/** Folder display controls: gallery or cards, tile size, order, and select all. */
+const FolderToolbar = ({
+    view,
+    onView,
+    size,
+    onSize,
+    sort,
+    onSort,
+    allSelected,
+    onSelectAll,
+}: {
+    view: FolderView;
+    onView: (view: FolderView) => void;
+    size: GallerySize;
+    onSize: (size: GallerySize) => void;
+    sort: SortOrder;
+    onSort: (sort: SortOrder) => void;
+    allSelected: boolean;
+    onSelectAll: () => void;
+}) => (
+    <div className="flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="xs" onClick={onSelectAll}>
+            <CheckCheckIcon data-icon="inline-start" /> {allSelected ? 'Deselect all' : 'Select all'}
+        </Button>
+        <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" size="xs" />}>
+                <ArrowDownUpIcon data-icon="inline-start" />
+                {SORTS.find((option) => option.value === sort)?.label}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+                <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={sort} onValueChange={(value) => onSort(value as SortOrder)}>
+                    {SORTS.map((option) => (
+                        <DropdownMenuRadioItem key={option.value} value={option.value}>
+                            {option.label}
+                        </DropdownMenuRadioItem>
+                    ))}
+                </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+        </DropdownMenu>
+        {view === 'gallery' ? (
+            <ToggleGroup
+                variant="outline"
+                size="sm"
+                value={[size]}
+                onValueChange={(value) => value[0] && onSize(value[0] as GallerySize)}
+                aria-label="Tile size"
+            >
+                <ToggleGroupItem value="small" aria-label="Small tiles">
+                    S
+                </ToggleGroupItem>
+                <ToggleGroupItem value="medium" aria-label="Medium tiles">
+                    M
+                </ToggleGroupItem>
+                <ToggleGroupItem value="large" aria-label="Large tiles">
+                    L
+                </ToggleGroupItem>
+            </ToggleGroup>
+        ) : null}
+        <ToggleGroup
+            variant="outline"
+            size="sm"
+            value={[view]}
+            onValueChange={(value) => value[0] && onView(value[0] as FolderView)}
+            aria-label="View"
+        >
+            <ToggleGroupItem value="gallery" aria-label="Gallery">
+                <GalleryHorizontalEndIcon />
+            </ToggleGroupItem>
+            <ToggleGroupItem value="cards" aria-label="Cards">
+                <LayoutGridIcon />
+            </ToggleGroupItem>
+        </ToggleGroup>
+    </div>
+);

@@ -35,6 +35,7 @@ import { KIND_ICONS, fileUrl, hostOf, recordView, streamUrl } from '@/lib/media'
 import { relativeTime } from '@/lib/time';
 import { useLiveReload } from '@/hooks/use-live-reload';
 import type { Folder, Media } from '@/types/vault';
+import { cn } from '@/lib/utils';
 import { Link, router } from '@inertiajs/react';
 import {
     ChevronLeftIcon,
@@ -56,9 +57,12 @@ interface Props {
     related: Media[];
     trail: Folder[];
     folders: Folder[];
+    /** The newer and older photo around this one, for the arrows. */
+    previous?: number | null;
+    next?: number | null;
 }
 
-export default function Show({ media, related, trail, folders }: Props) {
+export default function Show({ media, related, trail, folders, previous = null, next = null }: Props) {
     const [editing, setEditing] = useState(false);
     const [moving, setMoving] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -170,7 +174,7 @@ export default function Show({ media, related, trail, folders }: Props) {
             <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
                 <div className="flex min-w-0 flex-col gap-4">
                     <div className={opened ? 'grid gap-3 xl:grid-cols-2' : undefined}>
-                        <Viewer media={media} />
+                        <Viewer media={media} previous={previous} next={next} />
                         {opened ? (
                             <ImageAside
                                 image={opened}
@@ -288,12 +292,12 @@ const KIND_NAMES: Record<Media['kind'], string> = {
 };
 
 /** The right way to show each kind: a player, the picture, an audio bar, a PDF, or a download. */
-const Viewer = ({ media }: { media: Media }) => {
+const Viewer = ({ media, previous, next }: { media: Media; previous: number | null; next: number | null }) => {
     switch (media.kind) {
         case 'video':
             return <VaultPlayer media={media} autoPlay className="aspect-video rounded-2xl" />;
         case 'image':
-            return <ImageViewer media={media} />;
+            return <ImageViewer media={media} previous={previous} next={next} />;
         case 'audio':
             return (
                 <div className="flex flex-col items-center gap-4 rounded-2xl border bg-card p-6">
@@ -329,7 +333,22 @@ const Viewer = ({ media }: { media: Media }) => {
 };
 
 /** Looking at a photo counts as a view after a few seconds. */
-const ImageViewer = ({ media }: { media: Media }) => {
+const ImageViewer = ({ media, previous, next }: { media: Media; previous: number | null; next: number | null }) => {
+    // ← and → step through photos, unless typing in a field.
+    useEffect(() => {
+        const keyboard = (event: KeyboardEvent) => {
+            const target = event.target as HTMLElement | null;
+            if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+            if (event.metaKey || event.ctrlKey || event.altKey) return;
+            const to = event.key === 'ArrowLeft' ? previous : event.key === 'ArrowRight' ? next : null;
+            if (to === null) return;
+            event.preventDefault();
+            router.visit(`/media/${to}`, { preserveScroll: true });
+        };
+        window.addEventListener('keydown', keyboard);
+        return () => window.removeEventListener('keydown', keyboard);
+    }, [previous, next]);
+
     useEffect(() => {
         const opened = Date.now();
         return () => {
@@ -345,7 +364,7 @@ const ImageViewer = ({ media }: { media: Media }) => {
     }, [media]);
 
     return (
-        <div className="flex items-center justify-center overflow-hidden rounded-2xl bg-muted">
+        <div className="group relative flex items-center justify-center overflow-hidden rounded-2xl bg-muted">
             <img
                 src={streamUrl(media)}
                 alt={media.title}
@@ -353,7 +372,28 @@ const ImageViewer = ({ media }: { media: Media }) => {
                 fetchPriority="high"
                 className="max-h-[78svh] w-auto object-contain"
             />
+            <PhotoArrow to={previous} side="left" />
+            <PhotoArrow to={next} side="right" />
         </div>
+    );
+};
+
+const PhotoArrow = ({ to, side }: { to: number | null; side: 'left' | 'right' }) => {
+    if (to === null) return null;
+    const Icon = side === 'left' ? ChevronLeftIcon : ChevronRightIcon;
+    return (
+        <Link
+            href={`/media/${to}`}
+            prefetch
+            preserveScroll
+            aria-label={side === 'left' ? 'Previous photo' : 'Next photo'}
+            className={cn(
+                'absolute top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition hover:bg-black/65 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100',
+                side === 'left' ? 'left-3' : 'right-3',
+            )}
+        >
+            <Icon className="size-6" />
+        </Link>
     );
 };
 

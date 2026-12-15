@@ -518,7 +518,7 @@ export default function Index({
                     </div>
                 ) : null}
 
-                {grid.length && home ? (
+                {grid.length && !searching ? (
                     <MediaGallery media={grid} selected={selected} onToggle={toggleSelection} onTrash={trashOne} />
                 ) : grid.length ? (
                     <div className={GRID}>

@@ -75,10 +75,7 @@ const MediaBento = ({
     );
 };
 
-/**
- * Recent media as a packed photo gallery: picture tiles, with every seventh one
- * twice the size so the wall doesn't look like a spreadsheet.
- */
+/** Media as a photo gallery: same-size picture tiles, in order, newest first. */
 const MediaGallery = ({
     media,
     className,
@@ -94,16 +91,15 @@ const MediaGallery = ({
 }) => (
     <div
         className={cn(
-            'grid grid-flow-dense auto-rows-[9rem] grid-cols-2 gap-3 sm:auto-rows-[11rem] sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5',
+            'grid auto-rows-[10rem] grid-cols-2 gap-3 sm:auto-rows-[12rem] sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5',
             className,
         )}
     >
-        {media.map((item, index) => (
+        {media.map((item) => (
             <BentoTile
                 key={item.id}
                 media={item}
                 large={false}
-                className={index % 7 === 0 ? 'col-span-2 row-span-2' : undefined}
                 selected={selected.has(item.id)}
                 onToggle={onToggle}
                 onTrash={onTrash}

@@ -103,8 +103,29 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
         None => Vec::new(),
     };
     let folders = Folder::query().order_by(Folder::name.asc()).get().await?;
+    let (previous, next) = match media.kind {
+        MediaKind::Image => (neighbour(&media, true).await?, neighbour(&media, false).await?),
+        _ => (None, None),
+    };
 
-    Ok(inertia::render("Media/Show", props! { media, related, trail, folders }))
+    Ok(inertia::render("Media/Show", props! { media, related, trail, folders, previous, next }))
+}
+
+/// The photo before (newer) or after (older) this one in library order: within its folder, or
+/// across the library when it has none.
+async fn neighbour(media: &Media, newer: bool) -> laravel::Result<Option<u64>> {
+    let mut query = Media::query()
+        .filter(Media::trashed_at.is_null())
+        .filter(Media::kind.eq(MediaKind::Image))
+        .filter(Media::status.eq(MediaStatus::Ready));
+    if let Some(folder) = media.folder_id {
+        query = query.filter(Media::folder_id.eq(folder));
+    }
+    let found = match newer {
+        true => query.filter(Media::id.gt(media.id)).order_by(Media::id.asc()).first().await?,
+        false => query.filter(Media::id.lt(media.id)).order_by(Media::id.desc()).first().await?,
+    };
+    Ok(found.map(|item| item.id))
 }
 
 pub async fn update(media: Media, Valid(form): Valid<MediaChanges>) -> laravel::Result<Redirect> {

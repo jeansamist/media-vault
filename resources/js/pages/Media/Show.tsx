@@ -3,6 +3,7 @@ import { AppLayout } from '@/layouts/app-layout';
 import { LiveBadge, PageHeader } from '@/components/blocks/page-header/page-header';
 import { MediaForm } from '@/components/forms/media.form';
 import { MoveForm } from '@/components/forms/move.form';
+import { JustifiedGallery } from '@/components/blocks/gallery/media-bento';
 import { MediaThumb } from '@/components/media-thumb';
 import { VaultPlayer } from '@/components/vault-player';
 import {
@@ -207,13 +208,7 @@ export default function Show({ media, related, trail, folders, previous = null, 
                         </LinkButton>
                     ) : null}
                 </div>
-                {related.length ? (
-                    <div className="grid grid-cols-1 gap-x-4 gap-y-7 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                        {related.map((item) => (
-                            <RelatedCard key={item.id} media={item} />
-                        ))}
-                    </div>
-                ) : null}
+                {related.length ? <JustifiedGallery media={related} size="medium" /> : null}
             </section>
 
             <Dialog open={editing} onOpenChange={setEditing}>
@@ -258,36 +253,6 @@ export default function Show({ media, related, trail, folders, previous = null, 
 }
 
 Show.layout = AppLayout;
-
-/** A suggestion: the picture, its length, then the title and a line about it. */
-const RelatedCard = ({ media }: { media: Media }) => {
-    const Icon = KIND_ICONS[media.kind];
-    const added = relativeTime(media.created_at);
-    const details = [KIND_NAMES[media.kind], added, media.tags[0] ? `#${media.tags[0]}` : null].filter(Boolean);
-
-    return (
-        <Link href={`/media/${media.id}`} prefetch className="group flex min-w-0 flex-col gap-3 outline-none">
-            <div className="overflow-hidden rounded-xl ring-offset-2 ring-offset-background transition group-hover:ring-2 group-hover:ring-primary/40 group-focus-visible:ring-[3px] group-focus-visible:ring-ring/50">
-                <MediaThumb
-                    media={media}
-                    fit="contain"
-                    className="aspect-video transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none"
-                />
-            </div>
-            <div className="flex min-w-0 gap-3">
-                <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                    <Icon className="size-4" />
-                </span>
-                <div className="flex min-w-0 flex-col gap-1">
-                    <span className="line-clamp-2 text-sm leading-snug font-medium group-hover:text-primary">
-                        {media.title}
-                    </span>
-                    <span className="truncate text-xs text-muted-foreground">{details.join(' · ')}</span>
-                </div>
-            </div>
-        </Link>
-    );
-};
 
 const KIND_NAMES: Record<Media['kind'], string> = {
     video: 'Video',

@@ -1,12 +1,6 @@
 import { AppShell, LinkButton, useShell } from '@/components/app-shell';
 import { AppLayout } from '@/layouts/app-layout';
-import {
-    JustifiedGallery,
-    MediaBento,
-    MediaGallery,
-    bentoPicks,
-    type GallerySize,
-} from '@/components/blocks/gallery/media-bento';
+import { JustifiedGallery, MediaBento, bentoPicks, type GallerySize } from '@/components/blocks/gallery/media-bento';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { LiveBadge, PageHeader, type Crumb, type PageTab } from '@/components/blocks/page-header/page-header';
 import { StatCard } from '@/components/blocks/statistics/stat-card';
@@ -601,12 +595,10 @@ export default function Index({
                     </div>
                 ) : null}
 
-                {grid.length && home ? (
-                    <MediaGallery media={grid} selected={selected} onToggle={toggleSelection} onTrash={trashOne} />
-                ) : grid.length && browsing && view === 'gallery' ? (
+                {grid.length && (home || (browsing && view === 'gallery')) ? (
                     <JustifiedGallery
-                        media={shown}
-                        size={size}
+                        media={home ? grid : shown}
+                        size={home ? 'medium' : size}
                         selected={selected}
                         onToggle={toggleSelection}
                         onTrash={trashOne}

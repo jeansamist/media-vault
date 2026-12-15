@@ -46,7 +46,7 @@ import {
     SparklesIcon,
     Trash2Icon,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
 interface Props {
     media: Media;
@@ -155,10 +155,9 @@ export default function Show({ media, related, trail, folders, previous = null, 
             />
 
             <div className="flex min-w-0 flex-col gap-4">
-                <SwipeArea previous={previous?.id ?? null} next={next?.id ?? null}>
+                <SwipeStage media={media} previous={previous} next={next}>
                     <Viewer media={media} previous={previous?.id ?? null} next={next?.id ?? null} />
-                </SwipeArea>
-                {previous || next ? <Neighbours previous={previous} next={next} /> : null}
+                </SwipeStage>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                     {media.tags.map((tag) => (
@@ -308,20 +307,26 @@ const Viewer = ({ media, previous, next }: { media: Media; previous: number | nu
 
 /** Looking at a photo counts as a view after a few seconds. */
 const ImageViewer = ({ media, previous, next }: { media: Media; previous: number | null; next: number | null }) => {
+    const slide = useContext(SlideContext);
     // ← and → step through photos, unless typing in a field.
     useEffect(() => {
         const keyboard = (event: KeyboardEvent) => {
             const target = event.target as HTMLElement | null;
             if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
             if (event.metaKey || event.ctrlKey || event.altKey) return;
-            const to = event.key === 'ArrowLeft' ? previous : event.key === 'ArrowRight' ? next : null;
-            if (to === null) return;
+            const direction =
+                event.key === 'ArrowLeft' && previous !== null
+                    ? 'previous'
+                    : event.key === 'ArrowRight' && next !== null
+                      ? 'next'
+                      : null;
+            if (!direction) return;
             event.preventDefault();
-            router.visit(`/media/${to}`, STEP);
+            slide?.(direction);
         };
         window.addEventListener('keydown', keyboard);
         return () => window.removeEventListener('keydown', keyboard);
-    }, [previous, next]);
+    }, [previous, next, slide]);
 
     useEffect(() => {
         const opened = Date.now();
@@ -361,99 +366,150 @@ const STEP: { only: string[]; preserveScroll: boolean; preserveState: boolean } 
     preserveState: true,
 };
 
-const go = (id: number | null) => {
-    if (id !== null) router.visit(`/media/${id}`, STEP);
-};
+/** How much slower the item underneath moves than the one being dragged off. */
+const PARALLAX = 0.3;
+
+/** Lets the photo arrows and keys ask the stage to slide instead of jumping. */
+const SlideContext = createContext<((direction: 'previous' | 'next') => void) | null>(null);
 
 /**
- * Swipe left for the next item and right for the previous one: by touch, or with a
- * horizontal two-finger swipe on a trackpad.
+ * The viewer as a carousel: drag (touch) or swipe (trackpad) and the item slides away
+ * while the next or previous one slides in underneath it, slower, for depth.
+ * Let go past a third of the width to go there; otherwise it springs back.
  */
-const SwipeArea = ({
+const SwipeStage = ({
+    media,
     previous,
     next,
     children,
 }: {
-    previous: number | null;
-    next: number | null;
+    media: Media;
+    previous?: Media | null;
+    next?: Media | null;
     children: ReactNode;
 }) => {
-    const start = useRef<{ x: number; y: number } | null>(null);
-    const wheel = useRef({ total: 0, last: 0, fired: false });
+    const stage = useRef<HTMLDivElement>(null);
+    const [offset, setOffset] = useState(0);
+    const [animating, setAnimating] = useState(false);
+    const drag = useRef<{ x: number; y: number; locked: boolean | null } | null>(null);
+    const wheel = useRef<number | null>(null);
+    const width = () => stage.current?.clientWidth ?? 1;
+
+    // A new item arrived: show it in place, without sliding.
+    useEffect(() => {
+        setAnimating(false);
+        setOffset(0);
+    }, [media.id]);
+
+    const clamp = (value: number) => {
+        if (value > 0 && !previous) return value * 0.25;
+        if (value < 0 && !next) return value * 0.25;
+        return value;
+    };
+
+    const settle = (value: number) => {
+        const direction = value > width() / 3 && previous ? 'previous' : value < -width() / 3 && next ? 'next' : null;
+        slide(direction);
+    };
+
+    const slide = (direction: 'previous' | 'next' | null) => {
+        setAnimating(true);
+        if (!direction) {
+            setOffset(0);
+            return;
+        }
+        const target = direction === 'next' ? next : previous;
+        if (!target) return setOffset(0);
+        setOffset(direction === 'next' ? -width() : width());
+        window.setTimeout(() => router.visit(`/media/${target.id}`, STEP), 260);
+    };
+
+    const side = (item: Media, which: 'previous' | 'next') => {
+        const w = width();
+        const rest = which === 'previous' ? -w * PARALLAX : w * PARALLAX;
+        const shown = which === 'previous' ? Math.max(0, offset) : Math.max(0, -offset);
+        return (
+            <div
+                aria-hidden
+                className={cn('absolute inset-0', animating && 'transition-transform duration-[260ms] ease-out')}
+                style={{ transform: `translateX(${rest + offset * PARALLAX}px)` }}
+            >
+                <MediaThumb media={item} fit="contain" preview={false} showDuration={false} className="size-full" />
+                <div className="absolute inset-0 bg-black" style={{ opacity: 0.6 * (1 - Math.min(1, shown / w)) }} />
+                <span className="absolute bottom-4 left-1/2 max-w-[80%] -translate-x-1/2 truncate rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white">
+                    {which === 'previous' ? 'Previous' : 'Next'} · {item.title}
+                </span>
+            </div>
+        );
+    };
 
     return (
-        <div
-            className="touch-pan-y"
-            onPointerDown={(event) => {
-                if (event.pointerType !== 'mouse') start.current = { x: event.clientX, y: event.clientY };
-            }}
-            onPointerUp={(event) => {
-                const from = start.current;
-                start.current = null;
-                if (!from) return;
-                const dx = event.clientX - from.x;
-                const dy = event.clientY - from.y;
-                if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-                go(dx < 0 ? next : previous);
-            }}
-            onPointerCancel={() => (start.current = null)}
-            onWheel={(event) => {
-                if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
-                const state = wheel.current;
-                const now = event.timeStamp;
-                // One gesture is a burst of wheel events; act once per burst.
-                if (now - state.last > 300) {
-                    state.total = 0;
-                    state.fired = false;
-                }
-                state.last = now;
-                state.total += event.deltaX;
-                if (state.fired || Math.abs(state.total) < 120) return;
-                state.fired = true;
-                go(state.total > 0 ? next : previous);
-            }}
-        >
-            {children}
-        </div>
-    );
-};
-
-/** What comes before and after, as small cards under the viewer. */
-const Neighbours = ({ previous, next }: { previous?: Media | null; next?: Media | null }) => (
-    <div className="grid grid-cols-2 gap-3">
-        {previous ? <NeighbourCard media={previous} side="previous" /> : <span />}
-        {next ? <NeighbourCard media={next} side="next" /> : <span />}
-    </div>
-);
-
-const NeighbourCard = ({ media, side }: { media: Media; side: 'previous' | 'next' }) => {
-    const Icon = side === 'previous' ? ChevronLeftIcon : ChevronRightIcon;
-    return (
-        <Link
-            href={`/media/${media.id}`}
-            {...STEP}
-            className={cn(
-                'group flex min-w-0 items-center gap-3 rounded-2xl border bg-card p-2 transition hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none',
-                side === 'next' && 'flex-row-reverse text-right',
-            )}
-        >
-            <Icon className="size-5 shrink-0 text-muted-foreground transition group-hover:text-foreground" />
-            <MediaThumb media={media} fit="contain" className="aspect-video w-24 shrink-0 rounded-lg sm:w-32" />
-            <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-xs text-muted-foreground">{side === 'previous' ? 'Previous' : 'Next'}</span>
-                <span className="truncate text-sm font-medium">{media.title}</span>
-            </span>
-        </Link>
+        <SlideContext.Provider value={slide}>
+            <div
+                ref={stage}
+                className="relative touch-pan-y overflow-hidden rounded-2xl bg-black"
+                onPointerDown={(event) => {
+                    if (event.pointerType === 'mouse') return;
+                    drag.current = { x: event.clientX, y: event.clientY, locked: null };
+                    setAnimating(false);
+                }}
+                onPointerMove={(event) => {
+                    const from = drag.current;
+                    if (!from) return;
+                    const dx = event.clientX - from.x;
+                    const dy = event.clientY - from.y;
+                    // Decide once whether this is a sideways swipe or a page scroll.
+                    if (from.locked === null && Math.hypot(dx, dy) > 8) from.locked = Math.abs(dx) > Math.abs(dy);
+                    if (from.locked) setOffset(clamp(dx));
+                }}
+                onPointerUp={() => {
+                    const from = drag.current;
+                    drag.current = null;
+                    if (from?.locked) settle(offset);
+                }}
+                onPointerCancel={() => {
+                    drag.current = null;
+                    slide(null);
+                }}
+                onWheel={(event) => {
+                    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+                    setAnimating(false);
+                    const nextOffset = clamp(offset - event.deltaX);
+                    setOffset(nextOffset);
+                    // The gesture ends when the wheel events stop.
+                    if (wheel.current) window.clearTimeout(wheel.current);
+                    wheel.current = window.setTimeout(() => settle(nextOffset), 120);
+                }}
+            >
+                {previous ? side(previous, 'previous') : null}
+                {next ? side(next, 'next') : null}
+                <div
+                    className={cn(
+                        'relative z-10 bg-black shadow-2xl',
+                        animating && 'transition-transform duration-[260ms] ease-out',
+                    )}
+                    style={{ transform: `translateX(${offset}px)` }}
+                >
+                    {children}
+                </div>
+            </div>
+        </SlideContext.Provider>
     );
 };
 
 const PhotoArrow = ({ to, side }: { to: number | null; side: 'left' | 'right' }) => {
+    const slide = useContext(SlideContext);
     if (to === null) return null;
     const Icon = side === 'left' ? ChevronLeftIcon : ChevronRightIcon;
     return (
         <Link
             href={`/media/${to}`}
             {...STEP}
+            onClick={(event) => {
+                if (!slide) return;
+                event.preventDefault();
+                slide(side === 'left' ? 'previous' : 'next');
+            }}
             aria-label={side === 'left' ? 'Previous photo' : 'Next photo'}
             className={cn(
                 'absolute top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition hover:bg-black/65 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100',

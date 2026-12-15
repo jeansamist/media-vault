@@ -61,13 +61,13 @@ async fn analyze(media: &Media) -> laravel::Result<()> {
 
     let thumbnail_at = match analysis.thumbnail_key != current.thumbnail_key && analysis.thumbnail_key.is_some() {
         true => Some(laravel::now().timestamp()),
-        false => current.thumbnail_at.clone(),
+        false => current.thumbnail_at,
     };
     let elements_at = match analysis.preview_key != current.preview_key
         || analysis.storyboard_key != current.storyboard_key
     {
         true if analysis.preview_key.is_some() && analysis.storyboard_key.is_some() => Some(laravel::now().timestamp()),
-        _ => current.elements_at.clone(),
+        _ => current.elements_at,
     };
     update!(current {
         thumbnail_at: thumbnail_at,

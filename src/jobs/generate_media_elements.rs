@@ -59,7 +59,7 @@ impl GenerateMediaElements {
                     thumbnail_key: elements.thumbnail_key,
                     preview_key: elements.preview_key,
                     storyboard_key: elements.storyboard_key,
-                    elements_at: made.then(|| laravel::now().timestamp()).or(current.elements_at.clone()),
+                    elements_at: made.then(|| laravel::now().timestamp()).or(current.elements_at),
                 })
                 .await?;
                 AnalyzeMedia { media: current }.dispatch().await?;

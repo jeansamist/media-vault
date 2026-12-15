@@ -68,8 +68,9 @@ async fn uploads_are_encrypted_then_analyzed_in_the_background(app: Application)
     app.delete(format!("/media/{}", media.id))
         .with_cookies_from(&session)
         .await
-        .assert_redirect_to("/");
-    assert!(!media.sealed_path().exists());
+        .assert_redirect_to("/trash");
+    // Trashed media keeps its file for 30 days, so it can be restored...
+    assert!(media.sealed_path().exists());
     Ok(())
 }
 

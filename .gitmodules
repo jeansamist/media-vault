@@ -1,0 +1,3 @@
+[submodule "video-downloader"]
+	path = video-downloader
+	url = https://github.com/jeansamist/video-downloader.git

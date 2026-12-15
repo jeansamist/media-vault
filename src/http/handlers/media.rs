@@ -108,7 +108,10 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
         _ => (None, None),
     };
 
-    Ok(inertia::render("Media/Show", props! { media, related, trail, folders, previous, next }))
+    Ok(inertia::render(
+        "Media/Show",
+        props! { media, related, trail, folders, previous, next },
+    ))
 }
 
 /// The photo before (newer) or after (older) this one in library order: within its folder, or
@@ -122,8 +125,20 @@ async fn neighbour(media: &Media, newer: bool) -> laravel::Result<Option<u64>> {
         query = query.filter(Media::folder_id.eq(folder));
     }
     let found = match newer {
-        true => query.filter(Media::id.gt(media.id)).order_by(Media::id.asc()).first().await?,
-        false => query.filter(Media::id.lt(media.id)).order_by(Media::id.desc()).first().await?,
+        true => {
+            query
+                .filter(Media::id.gt(media.id))
+                .order_by(Media::id.asc())
+                .first()
+                .await?
+        }
+        false => {
+            query
+                .filter(Media::id.lt(media.id))
+                .order_by(Media::id.desc())
+                .first()
+                .await?
+        }
     };
     Ok(found.map(|item| item.id))
 }

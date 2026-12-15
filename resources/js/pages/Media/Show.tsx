@@ -17,7 +17,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
     DropdownMenu,
@@ -26,16 +25,14 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item';
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Spinner } from '@/components/ui/spinner';
-import { useIsMobile } from '@/hooks/use-mobile';
 import { formatBytes, formatDuration } from '@/lib/format';
 import { KIND_ICONS, fileUrl, hostOf, recordView, streamUrl } from '@/lib/media';
 import { relativeTime } from '@/lib/time';
 import { useLiveReload } from '@/hooks/use-live-reload';
 import type { Folder, Media } from '@/types/vault';
 import { cn } from '@/lib/utils';
+import { MediaGallery } from '@/components/blocks/gallery/media-bento';
 import { Link, router } from '@inertiajs/react';
 import {
     ChevronLeftIcon,
@@ -48,7 +45,6 @@ import {
     PencilIcon,
     SparklesIcon,
     Trash2Icon,
-    XIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -66,10 +62,6 @@ export default function Show({ media, related, trail, folders, previous = null, 
     const [editing, setEditing] = useState(false);
     const [moving, setMoving] = useState(false);
     const [deleting, setDeleting] = useState(false);
-    const [aside, setAside] = useState<number | null>(null);
-
-    const images = related.filter((item) => item.kind === 'image');
-    const opened = aside === null ? null : (images[aside] ?? null);
 
     const analyzing = media.analysis === 'pending' || media.analysis === 'running';
     const analysisStalled =
@@ -78,16 +70,7 @@ export default function Show({ media, related, trail, folders, previous = null, 
         Date.now() - new Date(media.updated_at).getTime() > 2 * 60 * 1000;
     useLiveReload(`/events/media/${media.id}`, ['media', 'related'], analyzing);
 
-    useEffect(() => setAside(null), [media.id]);
-
     const KindIcon = KIND_ICONS[media.kind];
-
-    const openRelated = (item: Media) => {
-        const index = images.findIndex((image) => image.id === item.id);
-        // Photos open beside what's playing; everything else gets its own page...
-        if (item.kind === 'image' && media.kind === 'video' && index >= 0) setAside(index);
-        else router.visit(`/media/${item.id}`);
-    };
 
     const source = hostOf(media.source_url);
     const added = relativeTime(media.created_at);
@@ -171,74 +154,51 @@ export default function Show({ media, related, trail, folders, previous = null, 
                 }
             />
 
-            <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-                <div className="flex min-w-0 flex-col gap-4">
-                    <div className={opened ? 'grid gap-3 xl:grid-cols-2' : undefined}>
-                        <Viewer media={media} previous={previous} next={next} />
-                        {opened ? (
-                            <ImageAside
-                                image={opened}
-                                position={aside!}
-                                count={images.length}
-                                onStep={(step) =>
-                                    setAside((current) => ((current ?? 0) + step + images.length) % images.length)
-                                }
-                                onClose={() => setAside(null)}
-                            />
-                        ) : null}
-                    </div>
+            <div className="flex min-w-0 flex-col gap-4">
+                <Viewer media={media} previous={previous} next={next} />
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        {media.tags.map((tag) => (
-                            <Badge
-                                key={tag}
-                                variant="secondary"
-                                className="h-7 px-2.5 font-normal"
-                                render={<Link href={`/?tag=${encodeURIComponent(tag)}`} prefetch />}
-                            >
-                                #{tag}
-                            </Badge>
-                        ))}
-                        {analyzing ? (
-                            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                <Spinner className="size-3" /> Tags and a thumbnail are on the way
-                            </span>
-                        ) : null}
-                        {!media.tags.length && !analyzing ? (
-                            <Button variant="ghost" size="xs" onClick={() => setEditing(true)}>
-                                <PencilIcon data-icon="inline-start" /> Add tags
-                            </Button>
-                        ) : null}
-                    </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {media.tags.map((tag) => (
+                        <Badge
+                            key={tag}
+                            variant="secondary"
+                            className="h-7 px-2.5 font-normal"
+                            render={<Link href={`/?tag=${encodeURIComponent(tag)}`} prefetch />}
+                        >
+                            #{tag}
+                        </Badge>
+                    ))}
+                    {analyzing ? (
+                        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <Spinner className="size-3" /> Tags and a thumbnail are on the way
+                        </span>
+                    ) : null}
+                    {!media.tags.length && !analyzing ? (
+                        <Button variant="ghost" size="xs" onClick={() => setEditing(true)}>
+                            <PencilIcon data-icon="inline-start" /> Add tags
+                        </Button>
+                    ) : null}
                 </div>
+            </div>
 
-                <Card className="h-fit rounded-2xl" size="sm">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <SparklesIcon className="size-4 text-muted-foreground" /> Related
-                        </CardTitle>
-                        <CardDescription>
+            <section className="flex flex-col gap-4 pt-2" aria-labelledby="related-heading">
+                <div className="flex flex-wrap items-end justify-between gap-2 border-t pt-6">
+                    <div>
+                        <h2
+                            id="related-heading"
+                            className="flex items-center gap-2 text-lg font-semibold tracking-tight"
+                        >
+                            <SparklesIcon className="size-4 text-muted-foreground" /> More like this
+                        </h2>
+                        <p className="text-sm text-muted-foreground">
                             {related.length
                                 ? 'Similar look, tags and folder'
                                 : 'Suggestions show up as your vault grows.'}
-                        </CardDescription>
-                    </CardHeader>
-                    {related.length ? (
-                        <CardContent className="px-2">
-                            <ItemGroup className="gap-1">
-                                {related.map((item) => (
-                                    <RelatedItem
-                                        key={item.id}
-                                        media={item}
-                                        active={opened?.id === item.id}
-                                        onOpen={() => openRelated(item)}
-                                    />
-                                ))}
-                            </ItemGroup>
-                        </CardContent>
-                    ) : null}
-                </Card>
-            </div>
+                        </p>
+                    </div>
+                </div>
+                {related.length ? <MediaGallery media={related} /> : null}
+            </section>
 
             <Dialog open={editing} onOpenChange={setEditing}>
                 <DialogContent>
@@ -415,130 +375,4 @@ const AudioViewer = ({ media }: { media: Media }) => {
     }, [media]);
 
     return <audio ref={audio} controls src={streamUrl(media)} className="w-full max-w-lg" preload="metadata" />;
-};
-
-/** A related photo, opened next to the video so playback keeps going. */
-const ImageAside = ({
-    image,
-    position,
-    count,
-    onStep,
-    onClose,
-}: {
-    image: Media;
-    position: number;
-    count: number;
-    onStep: (step: number) => void;
-    onClose: () => void;
-}) => {
-    const mobile = useIsMobile();
-
-    useEffect(() => {
-        const key = (event: KeyboardEvent) => {
-            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-            if (event.key === 'ArrowRight') onStep(1);
-            if (event.key === 'ArrowLeft') onStep(-1);
-            if (event.key === 'Escape') onClose();
-        };
-        window.addEventListener('keydown', key);
-        return () => window.removeEventListener('keydown', key);
-    }, [onStep, onClose]);
-
-    const body = (
-        <div className="flex h-full flex-col gap-2">
-            <div className="relative flex min-h-64 flex-1 items-center justify-center overflow-hidden rounded-2xl bg-muted">
-                <img
-                    key={image.id}
-                    src={streamUrl(image)}
-                    alt={image.title}
-                    decoding="async"
-                    className="max-h-[70svh] w-auto animate-in object-contain fade-in"
-                />
-                {count > 1 ? (
-                    <>
-                        <Button
-                            variant="secondary"
-                            size="icon-sm"
-                            className="absolute top-1/2 left-2 -translate-y-1/2"
-                            aria-label="Previous photo"
-                            onClick={() => onStep(-1)}
-                        >
-                            <ChevronLeftIcon />
-                        </Button>
-                        <Button
-                            variant="secondary"
-                            size="icon-sm"
-                            className="absolute top-1/2 right-2 -translate-y-1/2"
-                            aria-label="Next photo"
-                            onClick={() => onStep(1)}
-                        >
-                            <ChevronRightIcon />
-                        </Button>
-                    </>
-                ) : null}
-            </div>
-            <div className="flex items-center gap-2 px-1">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{image.title}</span>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                    {position + 1} / {count}
-                </span>
-                <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Open photo"
-                    render={<Link href={`/media/${image.id}`} />}
-                    nativeButton={false}
-                >
-                    <ExternalLinkIcon />
-                </Button>
-                {!mobile ? (
-                    <Button variant="ghost" size="icon-sm" aria-label="Close photo" onClick={onClose}>
-                        <XIcon />
-                    </Button>
-                ) : null}
-            </div>
-        </div>
-    );
-
-    if (mobile) {
-        return (
-            <Sheet open onOpenChange={(open) => !open && onClose()}>
-                <SheetContent side="bottom" className="h-[70svh] p-4">
-                    <SheetHeader className="sr-only">
-                        <SheetTitle>{image.title}</SheetTitle>
-                    </SheetHeader>
-                    {body}
-                </SheetContent>
-            </Sheet>
-        );
-    }
-
-    return <div className="animate-in fade-in slide-in-from-right-4">{body}</div>;
-};
-
-const RelatedItem = ({ media, active, onOpen }: { media: Media; active: boolean; onOpen: () => void }) => {
-    const Icon = KIND_ICONS[media.kind];
-
-    return (
-        <Item
-            size="sm"
-            variant={active ? 'muted' : 'default'}
-            render={<button type="button" onClick={onOpen} className="w-full text-left" />}
-            className="cursor-pointer hover:bg-muted/60"
-        >
-            <ItemMedia className="aspect-video h-auto w-28 shrink-0 overflow-hidden rounded-xl sm:w-36">
-                <MediaThumb media={media} preview={false} className="size-full object-cover" />
-            </ItemMedia>
-            <ItemContent className="">
-                <ItemTitle className="line-clamp-2 text-sm leading-snug">{media.title}</ItemTitle>
-                <ItemDescription className="flex items-center gap-1 text-xs">
-                    <Icon className="size-3" />
-                    {media.tags
-                        .slice(0, 2)
-                        .map((tag) => `#${tag}`)
-                        .join(' ') || formatBytes(media.size)}
-                </ItemDescription>
-            </ItemContent>
-        </Item>
-    );
 };

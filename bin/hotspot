@@ -16,7 +16,8 @@ PASSWORD="${HOTSPOT_PASSWORD:-12345678}"
 WIFI="${HOTSPOT_WIFI:-en0}"
 PLIST=/Library/Preferences/SystemConfiguration/com.apple.nat.plist
 BACKUP="$PLIST.media-vault-backup"
-DAEMON=/System/Library/LaunchDaemons/com.apple.InternetSharing.plist
+# The sharing service (/usr/libexec/InternetSharing); older macOS called it com.apple.InternetSharing.
+SERVICE=system/com.apple.NetworkSharing
 BUDDY=/usr/libexec/PlistBuddy
 
 # The connection to share: a live, non-Wi-Fi link when there is one, else the Thunderbolt Bridge
@@ -101,9 +102,11 @@ start() {
     -c "Add :NAT:AirPort:Channel integer 0" \
     "$PLIST" >/dev/null
 
-  # Restart the service so it reads the new settings.
-  sudo launchctl unload -w "$DAEMON" >/dev/null 2>&1 || true
-  sudo launchctl load -w "$DAEMON"
+  # Restart the service so it reads the new settings. An older run of this script may have
+  # disabled the legacy job; make sure neither is.
+  sudo launchctl enable system/com.apple.InternetSharing >/dev/null 2>&1 || true
+  sudo launchctl enable "$SERVICE" >/dev/null 2>&1 || true
+  sudo launchctl kickstart -k "$SERVICE"
 
   for _ in $(seq 1 15); do
     if ipconfig getifaddr bridge100 >/dev/null 2>&1; then break; fi
@@ -127,7 +130,8 @@ start() {
 }
 
 stop() {
-  sudo launchctl unload -w "$DAEMON" >/dev/null 2>&1 || true
+  sudo "$BUDDY" -c "Set :NAT:Enabled 0" "$PLIST" >/dev/null 2>&1 || true
+  sudo launchctl kill TERM "$SERVICE" >/dev/null 2>&1 || true
   if [ -f "$BACKUP" ]; then
     sudo mv "$BACKUP" "$PLIST"
   else

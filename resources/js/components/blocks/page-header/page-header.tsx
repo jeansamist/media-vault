@@ -84,16 +84,16 @@ const PageHeader = ({
 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <div className="flex min-w-0 items-start gap-2.5">
-                    {Icon ? <Icon className="mt-1 size-6 shrink-0 text-muted-foreground" aria-hidden /> : null}
-                    {/* Long names (often file names without spaces) wrap at most twice, then fade into "…". */}
+                <div className="flex min-w-0 items-center gap-2.5">
+                    {Icon ? <Icon className="size-6 shrink-0 text-muted-foreground" aria-hidden /> : null}
+                    {/* One line: a long name ends in "…" and shows in full on hover. */}
                     <h1
-                        className="line-clamp-2 min-w-0 text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl"
+                        className="min-w-0 truncate text-2xl font-semibold tracking-tight sm:text-3xl"
                         title={typeof title === 'string' ? title : undefined}
                     >
                         {title}
                     </h1>
-                    {badge ? <div className="mt-1 shrink-0 sm:mt-1.5">{badge}</div> : null}
+                    {badge ? <div className="shrink-0">{badge}</div> : null}
                 </div>
                 {description ? <p className="max-w-2xl text-sm text-muted-foreground">{description}</p> : null}
                 {meta ? <p className="text-xs text-muted-foreground/80">{meta}</p> : null}

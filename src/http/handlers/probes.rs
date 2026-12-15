@@ -10,10 +10,10 @@ pub struct NewProbe {
     pub url: String,
 }
 
-/// Asks the video downloader what a link offers, before importing it.
+/// Reads what a link offers, before importing it.
 pub async fn store(Valid(input): Valid<NewProbe>) -> laravel::Result<Json<Probe>> {
     if !downloader::configured() {
-        invalid!(url => "Imports are off. Set VAULT_DOWNLOADER_TOKEN to the downloader's API token.");
+        invalid!(url => "Imports need the link extractor. Run: bash extractor/setup.sh");
     }
 
     match downloader::probe(input.url.trim()).await {

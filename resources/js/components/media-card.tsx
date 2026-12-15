@@ -145,7 +145,7 @@ const Pending = ({ media }: { media: Media }) => {
     const label = importing
         ? media.progress_bytes
             ? `Downloading · ${formatBytes(media.progress_bytes)}${media.progress_total ? ` of ${formatBytes(media.progress_total)}` : ''}`
-            : 'Waiting for the downloader…'
+            : 'Starting the download…'
         : percent !== null && media.progress_bytes
           ? `Encrypting ${Math.round(percent)}%`
           : 'Encrypting…';

@@ -25,12 +25,11 @@ pub struct NewImport {
     pub folder_id: Option<u64>,
 }
 
-/// Has the downloader fetch the video, then imports it into the vault in the background.
+/// Downloads the chosen format and imports it into the vault, in the background.
 pub async fn store(Valid(form): Valid<NewImport>) -> laravel::Result<Redirect> {
-    let remote = match downloader::start(&form.probe_id, &form.format_id).await {
-        Ok(Ok(remote)) => remote,
-        Ok(Err(message)) => invalid!(format_id => message),
-        Err(error) => invalid!(format_id => error.to_string()),
+    let (page_url, format) = match downloader::chosen(&form.probe_id, &form.format_id).await? {
+        Ok(chosen) => chosen,
+        Err(message) => invalid!(format_id => message),
     };
 
     let folder_id = match form.folder_id {
@@ -52,17 +51,17 @@ pub async fn store(Valid(form): Valid<NewImport>) -> laravel::Result<Redirect> {
         width: None::<u32>,
         height: None::<u32>,
         tags: Json(clean_tags(&form.tags)),
-        source_url: Some(form.url.trim().to_owned()),
+        source_url: Some(page_url),
         sealed_key: None::<String>,
         thumbnail_key: None::<String>,
         vector_key: None::<String>,
-        remote_id: Some(remote.id),
-        progress_total: remote.total_bytes,
+        remote_id: None::<u64>,
+        progress_total: format.filesize,
         error: None::<String>,
     })
     .await?;
 
-    ImportMedia { media }.dispatch().await?;
+    ImportMedia { media, format }.dispatch().await?;
 
     Ok(Redirect::to("/").with(
         "status",

@@ -1,17 +1,21 @@
-//! The companion video downloader's API, which fetches pages and videos for imports.
+//! Imports from links, done by the vault itself: the extractor reads the page, then the file is
+//! fetched straight into the vault's private staging area, where it is encrypted.
 
-use laravel::http::client::{self, PendingRequest};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use laravel::cache;
 use laravel::prelude::*;
+use laravel::process::Process;
+use laravel::task;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::config::vault::Vault;
+use crate::services::extractor::{self, ExtractorFailed, MediaFormat, MediaStream};
+use crate::services::transfer::{self, Progress};
 
-/// The downloader isn't configured, or answered with something other than what was asked.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct DownloaderUnavailable(pub String);
-
+/// What the import form needs to choose a format. Stream URLs and request headers stay on the
+/// server, in the probe cache.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Probe {
     pub id: String,
@@ -42,113 +46,180 @@ pub struct Format {
     pub engine: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct RemoteDownload {
-    pub id: u64,
-    pub status: String,
-    #[serde(default)]
-    pub downloaded_bytes: u64,
-    pub total_bytes: Option<u64>,
-    pub file_name: Option<String>,
-    pub format_ext: Option<String>,
-    pub error: Option<String>,
+/// A page read earlier, kept for a couple of hours so the owner can pick a format.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Cached {
+    url: String,
+    probe: extractor::Probe,
 }
 
-/// Whether imports can reach the downloader at all.
+/// Whether the extractor is installed, so links can be imported at all.
 pub fn configured() -> bool {
-    laravel::config().section::<Vault>().downloader_token().is_some()
+    let config = laravel::config();
+    let vault = config.section::<Vault>();
+    let base = &config.app.base_path;
+    let present = |path: &str| !path.contains('/') || base.join(path).exists();
+
+    present(&vault.extractor) && present(&vault.extractor_python)
 }
 
-/// Asks the downloader which formats a page offers.
+/// Reads a page and remembers what it found. `Err` holds a reason fit to show the owner.
 pub async fn probe(url: &str) -> laravel::Result<Result<Probe, String>> {
-    let response = api()?
-        .post("/api/v1/probes")
-        .json(json!({ "url": url }))
-        // Some pages take minutes to read; the probe has no limit of its own.
-        .timeout(24.hours())
-        .await?;
+    let url = url.trim().to_owned();
+    let found = match extractor::probe(&url, |_| async {}).await {
+        Ok(found) => found,
+        Err(error) => match error.downcast_ref::<ExtractorFailed>() {
+            Some(failure) => return Ok(Err(failure.0.clone())),
+            None => return Err(error),
+        },
+    };
 
-    if response.status() == 422 {
-        return Ok(Err(first_error(
-            &response.json::<serde_json::Value>().unwrap_or_default(),
-        )));
+    let id = laravel::str::uuid7().to_string();
+    let entry = Cached {
+        url: url.clone(),
+        probe: found.clone(),
+    };
+    cache::put(&key(&id), entry, 2.hours()).await?;
+
+    Ok(Ok(Probe {
+        id,
+        url,
+        title: found.title,
+        thumbnail: found.thumbnail,
+        duration: found.duration,
+        uploader: found.uploader,
+        extractor: found.extractor,
+        tags: found.tags,
+        formats: found.formats.into_iter().map(Format::from).collect(),
+    }))
+}
+
+/// The page and format the owner picked from an earlier probe.
+pub async fn chosen(probe_id: &str, format_id: &str) -> laravel::Result<Result<(String, MediaFormat), String>> {
+    let Some(entry) = cache::get::<Cached>(&key(probe_id)).await? else {
+        return Ok(Err("This link expired. Paste it again to fetch fresh formats.".into()));
+    };
+    let Some(format) = entry.probe.formats.into_iter().find(|format| format.id == format_id) else {
+        return Ok(Err("Choose one of the available formats.".into()));
+    };
+
+    Ok(Ok((entry.url, format)))
+}
+
+/// Downloads a format into `directory`. Plain files go through the parallel range engine;
+/// anything it can't handle falls back to yt-dlp through the extractor.
+pub async fn fetch(
+    page_url: &str,
+    format: &MediaFormat,
+    directory: &Path,
+    progress: &Progress,
+) -> laravel::Result<(PathBuf, u64)> {
+    if format.is_direct() {
+        match fetch_streams(format, directory, progress).await {
+            Ok(file) => return Ok(file),
+            Err(error) => {
+                tracing::info!(%error, "range engine failed, falling back to yt-dlp");
+                progress.downloaded.store(0, Ordering::Relaxed);
+                progress.total.store(0, Ordering::Relaxed);
+                progress.merging.store(false, Ordering::Relaxed);
+                let _ = tokio::fs::remove_dir_all(directory).await;
+                crate::services::ingest::private_dir(directory).await?;
+            }
+        }
     }
 
-    Ok(Ok(successful(response)?.json()?))
+    let (path, size) = extractor::download(page_url, format, &directory.to_string_lossy(), "media", progress).await?;
+    Ok((PathBuf::from(path), size))
 }
 
-/// Starts downloading one of a probe's formats on the downloader's server.
-pub async fn start(probe_id: &str, format_id: &str) -> laravel::Result<Result<RemoteDownload, String>> {
-    let response = api()?
-        .post("/api/v1/downloads")
-        .json(json!({ "probe_id": probe_id, "format_id": format_id }))
-        .await?;
+/// The extractor's own explanation of a failure, when it gave one.
+pub fn failure_message(error: &laravel::Error) -> String {
+    match error.downcast_ref::<ExtractorFailed>() {
+        Some(failure) => failure.0.clone(),
+        None => error.to_string().chars().take(300).collect(),
+    }
+}
 
-    if response.status() == 422 {
-        return Ok(Err(first_error(
-            &response.json::<serde_json::Value>().unwrap_or_default(),
-        )));
+async fn fetch_streams(format: &MediaFormat, directory: &Path, progress: &Progress) -> laravel::Result<(PathBuf, u64)> {
+    let connections = laravel::config().section::<Vault>().import_connections;
+    let parts: Vec<PathBuf> = format
+        .streams
+        .iter()
+        .map(|stream| directory.join(format!("{}.part.{}", stream.role, stream_ext(stream, format))))
+        .collect();
+
+    let fetches = format.streams.iter().zip(&parts).collect::<Vec<_>>();
+    task::map(fetches, 2, async |(stream, part)| {
+        transfer::fetch(&stream.url, &stream.headers, part, connections, progress).await
+    })
+    .await?;
+
+    let output = directory.join(format!("media.{}", format.ext));
+    match parts.as_slice() {
+        [single] => tokio::fs::rename(single, &output).await?,
+        [video, audio] => {
+            progress.merging.store(true, Ordering::Relaxed);
+            merge(video, audio, &output).await?;
+            for part in &parts {
+                tokio::fs::remove_file(part).await?;
+            }
+        }
+        _ => return Err(laravel::Error::msg("Unexpected number of streams.")),
     }
 
-    Ok(Ok(successful(response)?.json()?))
+    let size = tokio::fs::metadata(&output).await?.len();
+    Ok((output, size))
 }
 
-pub async fn status(id: u64) -> laravel::Result<RemoteDownload> {
-    Ok(successful(api()?.get(format!("/api/v1/downloads/{id}")).await?)?.json()?)
-}
+/// Muxes separate video and audio tracks into one file without re-encoding.
+async fn merge(video: &Path, audio: &Path, output: &Path) -> laravel::Result<()> {
+    let ffmpeg = laravel::config().section::<Vault>().ffmpeg.clone();
+    let mut args: Vec<String> = vec![
+        ffmpeg,
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+    ];
+    for input in [video, audio] {
+        args.extend(["-i".into(), input.to_string_lossy().into_owned()]);
+    }
+    args.extend(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy"].map(String::from));
+    if output.extension().is_some_and(|ext| ext == "mp4") {
+        args.extend(["-movflags".into(), "+faststart".into()]);
+    }
+    args.push(output.to_string_lossy().into_owned());
 
-/// The finished file, streamed.
-pub async fn file(id: u64) -> laravel::Result<client::StreamedResponse> {
-    Ok(api()?
-        .get(format!("/api/v1/downloads/{id}/file"))
-        .timeout(5.minutes())
-        .ensure_successful()
-        .stream()
-        .await?)
-}
-
-/// Removes the download from the downloader once the vault has its own encrypted copy.
-pub async fn forget(id: u64) -> laravel::Result<()> {
-    api()?.delete(format!("/api/v1/downloads/{id}")).await?;
+    Process::new(args)
+        .timeout(30.minutes())
+        .run()
+        .await?
+        .ensure_successful()?;
     Ok(())
 }
 
-fn api() -> laravel::Result<PendingRequest> {
-    let config = laravel::config().section::<Vault>().clone();
-    let Some(token) = config.downloader_token() else {
-        return Err(DownloaderUnavailable(
-            "Imports are off: set VAULT_DOWNLOADER_TOKEN to the downloader's API token.".into(),
-        )
-        .into());
-    };
-
-    Ok(client::base_url(config.downloader_url.trim_end_matches('/'))
-        .token(token)
-        .accept_json())
+fn stream_ext<'a>(stream: &'a MediaStream, format: &'a MediaFormat) -> &'a str {
+    stream.ext.as_deref().unwrap_or(&format.ext)
 }
 
-fn successful(response: client::Response) -> laravel::Result<client::Response> {
-    if response.status() == 401 || response.status() == 404 && response.text().contains("Unauthenticated") {
-        return Err(DownloaderUnavailable("The downloader rejected the vault's API token.".into()).into());
-    }
-    if !response.successful() {
-        return Err(DownloaderUnavailable(format!(
-            "The downloader answered with HTTP {}.",
-            response.status().as_u16()
-        ))
-        .into());
-    }
-
-    Ok(response)
+fn key(id: &str) -> String {
+    format!("probes:{id}")
 }
 
-fn first_error(body: &serde_json::Value) -> String {
-    body.get("errors")
-        .and_then(|errors| errors.as_object())
-        .and_then(|errors| errors.values().next())
-        .and_then(|messages| messages.get(0))
-        .and_then(|message| message.as_str())
-        .or_else(|| body.get("message").and_then(|message| message.as_str()))
-        .unwrap_or("The downloader couldn't read this link.")
-        .to_owned()
+impl From<MediaFormat> for Format {
+    fn from(format: MediaFormat) -> Self {
+        Self {
+            engine: Some(if format.is_direct() { "rust-segmented" } else { "yt-dlp" }.to_owned()),
+            id: format.id,
+            kind: format.kind,
+            label: format.label,
+            height: format.height,
+            fps: format.fps,
+            ext: format.ext,
+            vcodec: format.vcodec,
+            acodec: format.acodec,
+            filesize: format.filesize,
+            filesize_estimated: format.filesize_estimated,
+        }
+    }
 }

@@ -10,7 +10,7 @@ pub async fn edit() -> laravel::Result<Page> {
     Ok(inertia::render(
         "Settings",
         props! {
-            downloader_url => config.downloader_url,
+            imports_enabled => crate::services::downloader::configured(),
             tagging_enabled => config.tagging,
             stats => serde_json::json!({
                 "items": everything.len(),

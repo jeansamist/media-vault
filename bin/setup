@@ -1,23 +1,9 @@
 #!/usr/bin/env bash
-# One-time setup of the vault and, when it's there, the video downloader beside it.
-# Safe to run again: it only fills in what's missing.
+# One-time setup of the vault. Safe to run again: it only fills in what's missing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-DOWNLOADER_DIR="${DOWNLOADER_DIR:-video-downloader}"
 
-# Sets KEY=value in an env file, replacing the line if it's there.
-set_env() {
-  local key="$1" value="$2" file="$3"
-  if grep -q "^$key=" "$file"; then
-    awk -v key="$key" -v value="$value" 'BEGIN { FS = OFS = "=" } $1 == key { print key, value; next } { print }' "$file" > "$file.tmp"
-    mv "$file.tmp" "$file"
-  else
-    printf '%s=%s\n' "$key" "$value" >> "$file"
-  fi
-}
-env_value() { grep "^$1=" "$2" 2>/dev/null | head -1 | cut -d= -f2- || true; }
-
-for tool in cargo npm python3 ffmpeg ffprobe curl; do
+for tool in cargo npm python3 ffmpeg ffprobe yt-dlp curl; do
   command -v "$tool" >/dev/null 2>&1 || echo "warning: '$tool' isn't installed (macOS: brew install $tool; Rust: https://rustup.rs)" >&2
 done
 
@@ -27,18 +13,6 @@ npm install
 cargo run --quiet -- migrate
 bash analyzer/setup.sh
 
-if [ -f "$DOWNLOADER_DIR/bin/setup" ]; then
-  bash "$DOWNLOADER_DIR/bin/setup"
-
-  # Both apps share one API token so the vault can import through the downloader.
-  token="$(env_value VAULT_DOWNLOADER_TOKEN .env)"
-  [ -n "$token" ] || token="$(env_value DOWNLOADER_API_TOKEN "$DOWNLOADER_DIR/.env")"
-  [ -n "$token" ] || token="$(openssl rand -hex 32)"
-  set_env VAULT_DOWNLOADER_TOKEN "$token" .env
-  set_env DOWNLOADER_API_TOKEN "$token" "$DOWNLOADER_DIR/.env"
-  echo "Vault and downloader are linked."
-else
-  echo "No downloader in ./$DOWNLOADER_DIR: imports from links stay off. Get it with: npm run downloader:init"
-fi
+bash extractor/setup.sh
 
 echo "Done. Start everything with: npm run dev:all"

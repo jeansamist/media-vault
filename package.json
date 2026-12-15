@@ -11,8 +11,6 @@
         "build": "vp build",
         "setup": "bash bin/setup",
         "dev:all": "bash bin/dev",
-        "downloader:init": "git submodule update --init video-downloader",
-        "downloader:update": "git submodule update --remote --merge video-downloader",
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",

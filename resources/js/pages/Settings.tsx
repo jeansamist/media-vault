@@ -12,12 +12,11 @@ import { usePage } from '@inertiajs/react';
 import { DownloadCloudIcon, HardDriveIcon, LayersIcon, ShieldCheckIcon, TagsIcon } from 'lucide-react';
 
 interface Props {
-    downloader_url: string | null;
     tagging_enabled: boolean;
     stats: { items: number; bytes: number };
 }
 
-export default function Settings({ downloader_url, tagging_enabled, stats }: Props) {
+export default function Settings({ tagging_enabled, stats }: Props) {
     const { props } = usePage();
 
     return (
@@ -40,7 +39,7 @@ export default function Settings({ downloader_url, tagging_enabled, stats }: Pro
                     label="Imports"
                     value={props.imports_enabled ? 'On' : 'Off'}
                     icon={DownloadCloudIcon}
-                    hint={props.imports_enabled ? 'Links can be imported' : 'Video downloader not set up'}
+                    hint={props.imports_enabled ? 'Links can be imported' : 'Link extractor not installed'}
                 />
             </div>
 
@@ -95,17 +94,17 @@ export default function Settings({ downloader_url, tagging_enabled, stats }: Pro
                             </ItemMedia>
                             <ItemContent>
                                 <ItemTitle className="flex items-center gap-2">
-                                    Video downloader
+                                    Imports from links
                                     <Badge variant={props.imports_enabled ? 'secondary' : 'outline'}>
-                                        {props.imports_enabled ? 'Connected' : 'Off'}
+                                        {props.imports_enabled ? 'Ready' : 'Off'}
                                     </Badge>
                                 </ItemTitle>
                                 <ItemDescription>
-                                    {downloader_url ? (
-                                        <code className="font-mono text-xs">{downloader_url}</code>
+                                    {props.imports_enabled ? (
+                                        'Pages are read and videos downloaded by the vault itself, straight into encrypted storage.'
                                     ) : (
                                         <>
-                                            Set <code className="font-mono text-xs">VAULT_DOWNLOADER_URL</code> to
+                                            Run <code className="font-mono text-xs">bash extractor/setup.sh</code> to
                                             import videos from the web.
                                         </>
                                     )}

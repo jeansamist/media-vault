@@ -10,7 +10,7 @@ import type { Probe } from '@/types/vault';
 import { ArrowRightIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-/** Asks the video downloader what a page offers. */
+/** Reads what a page offers. */
 const ProbeForm = ({ onResult }: { onResult: (probe: Probe) => void }) => {
     const request = useRef<AbortController | null>(null);
     const form = useAppForm<ProbeSchema>({
@@ -55,7 +55,7 @@ const ProbeForm = ({ onResult }: { onResult: (probe: Probe) => void }) => {
     );
 };
 
-/** What the downloader is probably doing, by how long it has been at it. */
+/** What the extractor is probably doing, by how long it has been at it. */
 const stageAt = (seconds: number) => {
     if (seconds < 3) return 'Opening the page…';
     if (seconds < 10) return 'Looking for videos on the page…';

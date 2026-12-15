@@ -12,13 +12,21 @@ pub struct Vault {
     #[env("VAULT_FFPROBE", default = "ffprobe")]
     pub ffprobe: String,
 
-    /// The video downloader app that imports from the web go through.
-    #[env("VAULT_DOWNLOADER_URL", default = "http://127.0.0.1:8000")]
-    pub downloader_url: String,
+    /// The Python interpreter that runs the link extractor (see `extractor/setup.sh`).
+    #[env("VAULT_EXTRACTOR_PYTHON", default = "extractor/.venv/bin/python")]
+    pub extractor_python: String,
 
-    /// The downloader's `DOWNLOADER_API_TOKEN`. Imports are off without one.
-    #[env("VAULT_DOWNLOADER_TOKEN")]
-    pub downloader_token: Option<String>,
+    /// The extractor script, which reads pages and fetches what plain range requests can't.
+    #[env("VAULT_EXTRACTOR", default = "extractor/extract.py")]
+    pub extractor: String,
+
+    /// Parallel connections per file when importing from a link.
+    #[env("VAULT_IMPORT_CONNECTIONS", default = 16)]
+    pub import_connections: usize,
+
+    /// Allows links to private network addresses, for local testing only.
+    #[env("VAULT_ALLOW_PRIVATE_HOSTS", default = false)]
+    pub allow_private_hosts: bool,
 
     /// Whether new media is tagged by the local model.
     #[env("VAULT_TAGGING", default = true)]
@@ -53,12 +61,5 @@ impl Vault {
             .as_deref()
             .map(str::trim)
             .filter(|path| !path.is_empty())
-    }
-
-    pub fn downloader_token(&self) -> Option<&str> {
-        self.downloader_token
-            .as_deref()
-            .map(str::trim)
-            .filter(|token| !token.is_empty())
     }
 }

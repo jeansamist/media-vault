@@ -26,7 +26,7 @@ interface Frame {
 }
 
 interface Shell {
-    /** Opens "Import a link"; `null` when the video downloader isn't set up. */
+    /** Opens "Import a link"; `null` when the link extractor isn't installed. */
     openImport: (() => void) | null;
     /** Lets the page inside describe itself to the frame around it. */
     setFrame: (frame: Frame) => void;

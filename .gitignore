@@ -19,6 +19,8 @@
 /target
 Thumbs.db
 /analyzer/.venv
+/extractor/.venv
+__pycache__/
 /storage/app/models
 
 # Never commit personal data: databases, downloads, vault files and other media.

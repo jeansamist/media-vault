@@ -177,7 +177,7 @@ async fn add_crawled(item: &Found, file: &Path, folder_id: Option<u64>, public_k
     Ok(added.is_some())
 }
 
-/// A player or stream: asks the downloader for its best video format, then imports it as is.
+/// A player or stream: reads it for its best video format, then imports it as is.
 async fn import_page(item: &Found, folder_id: Option<u64>) -> laravel::Result<bool> {
     let Ok(probe) = downloader::probe(&item.url).await? else {
         return Ok(false);
@@ -195,7 +195,7 @@ async fn import_page(item: &Found, folder_id: Option<u64>) -> laravel::Result<bo
         return Ok(false);
     }
 
-    let Ok(remote) = downloader::start(&probe.id, &format.id).await? else {
+    let Ok((page_url, format)) = downloader::chosen(&probe.id, &format.id).await? else {
         return Ok(false);
     };
     let media = laravel::model::create!(Media {
@@ -209,16 +209,16 @@ async fn import_page(item: &Found, folder_id: Option<u64>) -> laravel::Result<bo
         width: None::<u32>,
         height: format.height,
         tags: laravel::db::Json(crate::models::clean_tags(item.tags.iter().chain(probe.tags.iter()))),
-        source_url: Some(item.url.clone()),
+        source_url: Some(page_url),
         sealed_key: None::<String>,
         thumbnail_key: None::<String>,
         vector_key: None::<String>,
-        remote_id: Some(remote.id),
-        progress_total: remote.total_bytes,
+        remote_id: None::<u64>,
+        progress_total: format.filesize,
         error: None::<String>,
     })
     .await?;
-    ImportMedia { media }.dispatch().await?;
+    ImportMedia { media, format }.dispatch().await?;
 
     Ok(true)
 }

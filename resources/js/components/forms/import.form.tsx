@@ -17,7 +17,7 @@ interface ImportFormProps {
     onDone: () => void;
 }
 
-/** Picks a quality; the downloader fetches it and the vault encrypts it on arrival. */
+/** Picks a quality; the vault downloads it and encrypts it on arrival. */
 const ImportForm = ({ probe, folders, folder, onDone }: ImportFormProps) => {
     const form = useAppForm<ImportSchema>({
         schema: importSchema,

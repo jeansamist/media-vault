@@ -14,7 +14,7 @@ interface ImportDialogProps {
     folder: number | null;
 }
 
-/** Import a video from a web page, through the video downloader. */
+/** Import a video from a web page, read and downloaded by the vault itself. */
 const ImportDialog = ({ open, onOpenChange, folders, folder }: ImportDialogProps) => {
     const [probe, setProbe] = useState<Probe | null>(null);
 

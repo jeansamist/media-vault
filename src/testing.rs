@@ -25,8 +25,6 @@ pub fn configure() -> ApplicationBuilder {
             ("SMS_SENDER", "log"),
             ("WORKFLOW_STORE", "memory"),
             ("VAULT_STORAGE", "storage/framework/testing/vault"),
-            ("VAULT_DOWNLOADER_URL", "http://downloader.test"),
-            ("VAULT_DOWNLOADER_TOKEN", "test-token"),
             ("VAULT_TAGGING", "false"),
         ])
         .refresh_database()

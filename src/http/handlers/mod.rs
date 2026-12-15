@@ -22,4 +22,5 @@ pub mod setup;
 pub mod source_checks;
 pub mod sources;
 pub mod trash;
+pub mod trash_selections;
 pub mod uploads;

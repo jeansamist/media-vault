@@ -1,0 +1,468 @@
+import { AppShell, LinkButton, useShell } from '@/components/app-shell';
+import { AddedChart, StorageDonut } from '@/components/blocks/charts/library-charts';
+import { MediaBento } from '@/components/blocks/gallery/media-bento';
+import { LiveBadge, PageHeader, type Crumb, type PageTab } from '@/components/blocks/page-header/page-header';
+import { StatCard } from '@/components/blocks/statistics/stat-card';
+import { DeleteFolderDialog, FolderDialog } from '@/components/folder-dialogs';
+import { MediaCard } from '@/components/media-card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { formatBytes } from '@/lib/format';
+import { KIND_LABELS, isChanging } from '@/lib/media';
+import { relativeTime } from '@/lib/time';
+import { cn } from '@/lib/utils';
+import type { Folder, LibraryFilters, Media, MediaKind, Subfolder, TagCount } from '@/types/vault';
+import { Link, router, usePoll } from '@inertiajs/react';
+import {
+    FolderIcon,
+    FolderPlusIcon,
+    FoldersIcon,
+    GlobeIcon,
+    HardDriveIcon,
+    HashIcon,
+    InboxIcon,
+    LayersIcon,
+    Link2Icon,
+    MoreHorizontalIcon,
+    PencilIcon,
+    RadarIcon,
+    SearchXIcon,
+    Trash2Icon,
+    XIcon,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+
+interface Props {
+    media: Media[];
+    folder: Folder | null;
+    trail: Folder[];
+    subfolders: Subfolder[];
+    folders: Folder[];
+    tags: TagCount[];
+    filters: LibraryFilters;
+    total: number;
+    used: number;
+}
+
+const KINDS: MediaKind[] = ['video', 'image', 'audio', 'document', 'file'];
+/** The server sends at most this many items; past it, counts made from `media` would be short. */
+const PAGE_LIMIT = 300;
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+export default function Index({ media, folder, trail, subfolders, folders, tags, filters, total, used }: Props) {
+    const { openImport } = useShell();
+    const [creating, setCreating] = useState(false);
+    const [editing, setEditing] = useState(false);
+    const [removing, setRemoving] = useState(false);
+
+    const searching = Boolean(filters.kind || filters.tag || filters.q);
+    const home = !folder && !searching;
+    const changing = media.some(isChanging);
+    const complete = media.length < PAGE_LIMIT;
+
+    const { start, stop } = usePoll(
+        2000,
+        { only: ['media', 'subfolders', 'tags', 'total', 'used'] },
+        { autoStart: false },
+    );
+    useEffect(() => {
+        if (changing) start();
+        else stop();
+    }, [changing, start, stop]);
+
+    /** Changes one filter, keeping the others and the open folder. */
+    const filter = (change: Partial<LibraryFilters>) => {
+        const next = { ...filters, ...change };
+        const query: Record<string, string> = {};
+        if (next.folder) query.folder = String(next.folder);
+        if (next.kind) query.kind = next.kind;
+        if (next.tag) query.tag = next.tag;
+        if (next.q) query.q = next.q;
+        router.get('/', query, { preserveState: true, preserveScroll: true });
+    };
+
+    const title = folder?.name ?? (filters.q ? `“${filters.q}”` : 'Library');
+    const crumbs: Crumb[] = [
+        { label: 'Library', href: '/' },
+        ...trail.map((item) => ({ label: item.name, href: `/?folder=${item.id}` })),
+        ...(searching && !folder ? [{ label: 'Search' }] : []),
+    ];
+
+    // Counts per kind are only honest when the list isn't already cut down to one kind, or truncated.
+    const tabs: PageTab[] = [
+        { value: 'all', label: 'All', count: !filters.kind && complete ? media.length : null },
+        ...KINDS.map((kind) => ({
+            value: kind,
+            label: KIND_LABELS[kind],
+            count:
+                filters.kind === kind
+                    ? complete
+                        ? media.length
+                        : null
+                    : !filters.kind && complete
+                      ? media.filter((item) => item.kind === kind).length
+                      : null,
+        })),
+    ];
+
+    const lastAdded = !searching ? relativeTime(media[0]?.created_at) : null;
+    const description = folder
+        ? folder.site
+            ? `Everything collected from ${folder.site} lands here.`
+            : `${media.length} ${media.length === 1 ? 'item' : 'items'}${subfolders.length ? ` and ${subfolders.length} ${subfolders.length === 1 ? 'folder' : 'folders'}` : ''}`
+        : searching
+          ? `${media.length}${complete ? '' : '+'} ${media.length === 1 ? 'match' : 'matches'} across your vault`
+          : 'Your photos, videos and files, encrypted on this computer.';
+
+    return (
+        <AppShell
+            title={folder?.name ?? (filters.q ? `Search: ${filters.q}` : 'Library')}
+            folders={folders}
+            currentFolder={folder?.id ?? null}
+            storage={{ items: total, bytes: used }}
+        >
+            <PageHeader
+                crumbs={folder || searching ? crumbs : undefined}
+                title={title}
+                icon={folder?.site ? GlobeIcon : undefined}
+                badge={
+                    changing ? (
+                        <LiveBadge />
+                    ) : folder?.site ? (
+                        <Badge variant="outline" className="font-normal">
+                            Website
+                        </Badge>
+                    ) : null
+                }
+                description={description}
+                meta={lastAdded ? `Last added ${lastAdded}` : null}
+                actions={
+                    <>
+                        {openImport ? (
+                            <Button variant="outline" size="sm" onClick={openImport}>
+                                <Link2Icon data-icon="inline-start" /> Import a link
+                            </Button>
+                        ) : null}
+                        <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
+                            <FolderPlusIcon data-icon="inline-start" /> New folder
+                        </Button>
+                        {folder ? (
+                            <DropdownMenu>
+                                <DropdownMenuTrigger
+                                    render={<Button variant="ghost" size="icon-sm" aria-label="Folder options" />}
+                                >
+                                    <MoreHorizontalIcon />
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                    <DropdownMenuItem onClick={() => setEditing(true)}>
+                                        <PencilIcon /> Rename or move
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem variant="destructive" onClick={() => setRemoving(true)}>
+                                        <Trash2Icon /> Remove folder
+                                    </DropdownMenuItem>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        ) : null}
+                    </>
+                }
+                tabs={total ? tabs : undefined}
+                tab={filters.kind ?? 'all'}
+                onTabChange={(value) => filter({ kind: value === 'all' ? null : (value as MediaKind) })}
+            />
+
+            {home && total ? (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <StatCard
+                        label="Items"
+                        value={total}
+                        icon={LayersIcon}
+                        badge={addedThisWeek(media, complete)}
+                        hint="Photos, videos and files"
+                        action={
+                            <LinkButton href="/feed" variant="outline" size="xs">
+                                Open feed
+                            </LinkButton>
+                        }
+                    />
+                    <StatCard
+                        label="Storage used"
+                        value={formatBytes(used)}
+                        icon={HardDriveIcon}
+                        hint={`About ${formatBytes(used / total)} per item`}
+                        action={
+                            <LinkButton href="/settings" variant="outline" size="xs">
+                                Details
+                            </LinkButton>
+                        }
+                    />
+                    <StatCard
+                        label="Folders"
+                        value={folders.length}
+                        icon={FoldersIcon}
+                        badge={siteFolders(folders)}
+                        hint={folders.length ? `${subfolders.length} at the top level` : 'None yet'}
+                        action={
+                            <Button variant="outline" size="xs" onClick={() => setCreating(true)}>
+                                New folder
+                            </Button>
+                        }
+                    />
+                    <StatCard
+                        label="Tags"
+                        value={tags.length >= 30 ? '30+' : tags.length}
+                        icon={HashIcon}
+                        hint={tags[0] ? `Most used: #${tags[0].name}` : 'Tags appear as items are analyzed'}
+                    />
+                </div>
+            ) : null}
+
+            {!searching ? (
+                <MediaBento media={media} className={home ? undefined : 'sm:auto-rows-[10rem] lg:auto-rows-[12rem]'} />
+            ) : null}
+
+            {home && media.length ? (
+                <div className="grid grid-cols-12 gap-4">
+                    <AddedChart
+                        media={media}
+                        note={complete ? undefined : `from your latest ${media.length}`}
+                        className="col-span-12 lg:col-span-6"
+                    />
+                    <StorageDonut
+                        media={media}
+                        note={complete ? undefined : `Your latest ${media.length} items`}
+                        className="col-span-12 sm:col-span-6 lg:col-span-3"
+                    />
+                    <TopTags
+                        tags={tags}
+                        onPick={(tag) => filter({ tag })}
+                        className="col-span-12 sm:col-span-6 lg:col-span-3"
+                    />
+                </div>
+            ) : null}
+
+            {subfolders.length ? (
+                <section className="flex flex-col gap-3" aria-labelledby="folders-heading">
+                    <h2 id="folders-heading" className="text-sm font-medium text-muted-foreground">
+                        Folders
+                    </h2>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                        {subfolders.map((subfolder) => (
+                            <FolderTile key={subfolder.id} folder={subfolder} />
+                        ))}
+                    </div>
+                </section>
+            ) : null}
+
+            <section className="flex flex-col gap-4" aria-labelledby="media-heading">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 id="media-heading" className="text-sm font-medium text-muted-foreground">
+                        {searching ? 'Results' : folder ? 'In this folder' : 'Everything'}
+                    </h2>
+                    {searching ? (
+                        <Button variant="ghost" size="xs" onClick={() => filter({ kind: null, tag: null, q: '' })}>
+                            <XIcon data-icon="inline-start" /> Clear search
+                        </Button>
+                    ) : null}
+                </div>
+
+                {!home && (tags.length || filters.tag) ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {filters.tag && !tags.some((tag) => tag.name === filters.tag) ? (
+                            <TagChip name={filters.tag} active onClick={() => filter({ tag: null })} />
+                        ) : null}
+                        {tags.map((tag) => (
+                            <TagChip
+                                key={tag.name}
+                                name={tag.name}
+                                count={tag.count}
+                                active={filters.tag === tag.name}
+                                onClick={() => filter({ tag: filters.tag === tag.name ? null : tag.name })}
+                            />
+                        ))}
+                    </div>
+                ) : null}
+
+                {media.length ? (
+                    <div className="grid grid-cols-1 gap-x-3 gap-y-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                        {media.map((item) => (
+                            <MediaCard key={item.id} media={item} />
+                        ))}
+                    </div>
+                ) : (
+                    <EmptyLibrary searching={searching} inFolder={Boolean(folder)} hasFolders={subfolders.length > 0} />
+                )}
+            </section>
+
+            <FolderDialog open={creating} onOpenChange={setCreating} folders={folders} parent={folder?.id ?? null} />
+            {folder ? (
+                <>
+                    <FolderDialog open={editing} onOpenChange={setEditing} folders={folders} folder={folder} />
+                    <DeleteFolderDialog folder={folder} open={removing} onOpenChange={setRemoving} />
+                </>
+            ) : null}
+        </AppShell>
+    );
+}
+
+/** "+4 this week"; "+300+" when the newest page is all from this week, so more may hide behind it. */
+const addedThisWeek = (media: Media[], complete: boolean) => {
+    const since = Date.now() - WEEK;
+    const count = media.filter((item) => new Date(item.created_at).getTime() >= since).length;
+    if (!count) return null;
+    return `+${count}${!complete && count === media.length ? '+' : ''} this week`;
+};
+
+const siteFolders = (folders: Folder[]) => {
+    const count = folders.filter((folder) => folder.site).length;
+    return count ? `${count} from sites` : null;
+};
+
+/** dashboard-shell-01's list widget: the most used tags, each a shortcut to filter by it. */
+const TopTags = ({
+    tags,
+    onPick,
+    className,
+}: {
+    tags: TagCount[];
+    onPick: (tag: string) => void;
+    className?: string;
+}) => {
+    const top = tags.slice(0, 6);
+    const most = top[0]?.count ?? 1;
+
+    return (
+        <Card className={cn('rounded-2xl', className)}>
+            <CardHeader>
+                <CardTitle>Top tags</CardTitle>
+                <CardDescription>Tap one to filter</CardDescription>
+            </CardHeader>
+            <CardContent>
+                {top.length ? (
+                    <ul className="flex flex-col gap-1">
+                        {top.map((tag) => (
+                            <li key={tag.name}>
+                                <button
+                                    type="button"
+                                    onClick={() => onPick(tag.name)}
+                                    className="flex w-full flex-col gap-1.5 rounded-xl px-2 py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                                >
+                                    <span className="flex items-center justify-between gap-2 text-sm">
+                                        <span className="truncate">#{tag.name}</span>
+                                        <span className="text-xs text-muted-foreground tabular-nums">{tag.count}</span>
+                                    </span>
+                                    <span className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                                        <span
+                                            className="block h-full rounded-full bg-primary/70"
+                                            style={{ width: `${(tag.count / most) * 100}%` }}
+                                        />
+                                    </span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="text-sm text-muted-foreground">
+                        No tags yet. They come from the pages things were found on, and from analysis.
+                    </p>
+                )}
+            </CardContent>
+        </Card>
+    );
+};
+
+const TagChip = ({
+    name,
+    count,
+    active,
+    onClick,
+}: {
+    name: string;
+    count?: number;
+    active: boolean;
+    onClick: () => void;
+}) => (
+    <Badge
+        variant={active ? 'default' : 'outline'}
+        render={<button type="button" onClick={onClick} aria-pressed={active} />}
+        className="h-7 cursor-pointer px-2.5 font-normal"
+    >
+        #{name}
+        {count ? <span className="opacity-60 tabular-nums">{count}</span> : null}
+    </Badge>
+);
+
+const FolderTile = ({ folder }: { folder: Subfolder }) => {
+    const Icon = folder.site ? GlobeIcon : FolderIcon;
+    const parts = [
+        `${folder.count} ${folder.count === 1 ? 'item' : 'items'}`,
+        folder.folders ? `${folder.folders} ${folder.folders === 1 ? 'folder' : 'folders'}` : null,
+    ].filter(Boolean);
+
+    return (
+        <Link
+            href={`/?folder=${folder.id}`}
+            className="group flex items-center gap-3 rounded-2xl border bg-card p-3 transition-colors outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-primary-foreground">
+                <Icon className="size-5" />
+            </span>
+            <span className="flex min-w-0 flex-col">
+                <span className="truncate text-sm font-medium">{folder.name}</span>
+                <span className="truncate text-xs text-muted-foreground">{parts.join(' · ')}</span>
+            </span>
+        </Link>
+    );
+};
+
+const EmptyLibrary = ({
+    searching,
+    inFolder,
+    hasFolders,
+}: {
+    searching: boolean;
+    inFolder: boolean;
+    hasFolders: boolean;
+}) => {
+    const { openImport } = useShell();
+    if (hasFolders && !searching) return null;
+
+    return (
+        <Empty className="rounded-2xl border border-dashed py-12">
+            <EmptyHeader>
+                <EmptyMedia variant="icon">{searching ? <SearchXIcon /> : <InboxIcon />}</EmptyMedia>
+                <EmptyTitle>
+                    {searching ? 'Nothing matches' : inFolder ? 'This folder is empty' : 'Your vault is empty'}
+                </EmptyTitle>
+                <EmptyDescription>
+                    {searching
+                        ? 'Try another word, tag or kind.'
+                        : 'Use Upload at the top to add photos, videos and files. They’re encrypted the moment they arrive.'}
+                </EmptyDescription>
+            </EmptyHeader>
+            {!searching ? (
+                <EmptyContent className="flex-row flex-wrap justify-center">
+                    {openImport ? (
+                        <Button variant="outline" size="sm" onClick={openImport}>
+                            <Link2Icon data-icon="inline-start" /> Import a link
+                        </Button>
+                    ) : null}
+                    {!inFolder ? (
+                        <LinkButton href="/sources" variant="outline" size="sm">
+                            <RadarIcon data-icon="inline-start" /> Watch a site
+                        </LinkButton>
+                    ) : null}
+                </EmptyContent>
+            ) : null}
+        </Empty>
+    );
+};

@@ -1,0 +1,415 @@
+//! Turns a plain file into vault media in two steps. Sealing encrypts the file right away so
+//! it's playable; analysis runs later in a queued job to read its length and size, cut a
+//! thumbnail and tag it. Both need only the vault's public key.
+
+use std::path::Path;
+
+use laravel::prelude::*;
+use laravel::process::Process;
+use serde::Deserialize;
+
+use crate::config::vault::Vault;
+use crate::models::{Media, MediaKind, clean_tags};
+use crate::services::{crypto, sealed_file};
+
+/// Creates a folder only this user can open. Plain copies wait in one while they're processed.
+pub async fn private_dir(path: &Path) -> laravel::Result<()> {
+    tokio::fs::create_dir_all(path).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).await?;
+    }
+    Ok(())
+}
+
+/// Encrypts `plain` as `media`'s file under a fresh key, and returns its size and sealed key.
+pub async fn seal(media: &Media, plain: &Path, public_key: &str) -> laravel::Result<(u64, String)> {
+    private_dir(&crate::models::storage()).await?;
+
+    let key = crypto::new_file_key();
+    let size = sealed_file::seal(plain, &media.sealed_path(), &key).await?;
+
+    Ok((size, crypto::seal_file_key(public_key, &key)?))
+}
+
+/// A digest of the plain file, keyed with the app key: equal files match, but the digest alone
+/// can't be checked against a known file by someone holding only the database.
+pub async fn fingerprint(path: &Path) -> laravel::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let key = laravel::config().app.key.clone().unwrap_or_default();
+    let path = path.to_owned();
+    laravel::task::spawn_blocking(move || -> laravel::Result<String> {
+        let mut hasher = Sha256::new_with_prefix(Sha256::digest(key.as_bytes()));
+        let mut file = std::fs::File::open(&path)?;
+        let mut buffer = vec![0; 1 << 20];
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        Ok(format!("{:x}", hasher.finalize()))
+    })
+    .await?
+}
+
+/// The media already holding this exact file, if any.
+pub async fn duplicate_of(fingerprint: &str) -> laravel::Result<Option<Media>> {
+    use crate::models::MediaStatus;
+
+    Media::query()
+        .filter(Media::content_hash.eq(fingerprint.to_owned()))
+        .filter(Media::status.eq(MediaStatus::Ready))
+        .first()
+        .await
+}
+
+/// What analysis learned about a file.
+#[derive(Debug, Default)]
+pub struct Analysis {
+    pub duration: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// The sealed key of the encrypted thumbnail, if one could be cut.
+    pub thumbnail_key: Option<String>,
+    /// The sealed key of the encrypted embedding, if the model ran.
+    pub vector_key: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// Reads metadata, cuts and encrypts a thumbnail, and asks the local model for tags.
+pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -> laravel::Result<Analysis> {
+    let config = laravel::config().section::<Vault>().clone();
+    let visual = matches!(media.kind, MediaKind::Video | MediaKind::Image | MediaKind::Audio);
+
+    let info = if visual {
+        inspect(&config, plain).await.unwrap_or_default()
+    } else {
+        Info::default()
+    };
+    let thumbnail = if visual {
+        thumbnail(&config, plain, media.kind, info.duration).await
+    } else {
+        None
+    };
+    let thumbnail_file = match &thumbnail {
+        Some(bytes) if media.kind == MediaKind::Audio => {
+            let path = media.staging_path().with_extension("jpg");
+            tokio::fs::write(&path, bytes).await.ok().map(|_| path)
+        }
+        _ => None,
+    };
+    let source = thumbnail_file.as_deref().unwrap_or(plain);
+    let tagged = match media.kind {
+        MediaKind::Video | MediaKind::Image => model(&config, source, tag).await,
+        MediaKind::Audio if thumbnail_file.is_some() => model(&config, source, tag).await,
+        _ => None,
+    };
+    if let Some(path) = thumbnail_file {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+    let (tags, embedding) = tagged.map(|tagged| (tagged.tags, tagged.embedding)).unwrap_or_default();
+
+    let vector_key = match embedding.len() {
+        0 => None,
+        _ => {
+            let bytes: Vec<u8> = embedding.iter().flat_map(|value| value.to_le_bytes()).collect();
+            let key = crypto::new_file_key();
+            sealed_file::seal_bytes(&bytes, &media.vector_path(), &key).await?;
+            Some(crypto::seal_file_key(public_key, &key)?)
+        }
+    };
+
+    let thumbnail_key = match thumbnail {
+        Some(bytes) => {
+            let key = crypto::new_file_key();
+            sealed_file::seal_bytes(&bytes, &media.thumbnail_path(), &key).await?;
+            Some(crypto::seal_file_key(public_key, &key)?)
+        }
+        None => None,
+    };
+
+    Ok(Analysis {
+        duration: info.duration,
+        width: info.width,
+        height: info.height,
+        thumbnail_key,
+        vector_key,
+        tags,
+    })
+}
+
+#[derive(Debug, Default)]
+struct Info {
+    duration: Option<f64>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct Probe {
+    #[serde(default)]
+    streams: Vec<ProbeStream>,
+    format: Option<ProbeFormat>,
+}
+
+#[derive(Deserialize)]
+struct ProbeStream {
+    codec_type: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct ProbeFormat {
+    duration: Option<String>,
+}
+
+async fn inspect(config: &Vault, path: &Path) -> laravel::Result<Info> {
+    let path = path.to_string_lossy();
+    let result = Process::new([
+        config.ffprobe.as_str(),
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type,width,height:format=duration",
+        "-of",
+        "json",
+        path.as_ref(),
+    ])
+    .timeout(1.minutes())
+    .run()
+    .await?;
+
+    let probe: Probe = serde_json::from_str(&result.output())?;
+    let video = probe
+        .streams
+        .iter()
+        .find(|stream| stream.codec_type.as_deref() == Some("video"));
+
+    Ok(Info {
+        duration: probe
+            .format
+            .and_then(|format| format.duration)
+            .and_then(|duration| duration.parse().ok())
+            .filter(|duration: &f64| duration.is_finite() && *duration > 0.0),
+        width: video.and_then(|stream| stream.width),
+        height: video.and_then(|stream| stream.height),
+    })
+}
+
+/// A JPEG frame from a fifth of the way into a video, or a scaled-down image or cover art.
+async fn thumbnail(config: &Vault, path: &Path, kind: MediaKind, duration: Option<f64>) -> Option<Vec<u8>> {
+    let path = path.to_string_lossy();
+    let offset = match (kind, duration) {
+        (MediaKind::Video, Some(duration)) => format!("{:.2}", duration * 0.2),
+        _ => "0".to_owned(),
+    };
+
+    let result = Process::new([
+        config.ffmpeg.as_str(),
+        "-v",
+        "error",
+        "-ss",
+        offset.as_str(),
+        "-i",
+        path.as_ref(),
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale='min(960,iw)':-2",
+        "-f",
+        "image2pipe",
+        "-c:v",
+        "mjpeg",
+        "-q:v",
+        "4",
+        "pipe:1",
+    ])
+    .timeout(1.minutes())
+    .run()
+    .await
+    .ok()?;
+
+    let bytes = result.output_bytes().to_vec();
+    (result.successful() && !bytes.is_empty()).then_some(bytes)
+}
+
+#[derive(Deserialize)]
+struct Output {
+    tags: Vec<Tag>,
+    #[serde(default)]
+    embedding: Vec<f32>,
+}
+
+/// What the local model saw.
+struct Tagged {
+    tags: Vec<String>,
+    embedding: Vec<f32>,
+}
+
+#[derive(Deserialize)]
+struct Tag {
+    name: String,
+}
+
+/// Tags and an embedding from the local CLIP model, when it's set up. Never fails the analysis.
+async fn model(config: &Vault, path: &Path, tag: bool) -> Option<Tagged> {
+    if !tag {
+        return None;
+    }
+
+    let (true, Some(python), Some(tagger)) = (
+        config.tagging,
+        config.tagger_python.as_deref(),
+        config.tagger.as_deref(),
+    ) else {
+        return None;
+    };
+    if python.is_empty() || tagger.is_empty() {
+        return None;
+    }
+    let base = &laravel::config().app.base_path;
+    let (python, tagger) = (base.join(python), base.join(tagger));
+    if !python.exists() || !tagger.exists() {
+        return None;
+    }
+
+    let (python, tagger, path) = (
+        python.to_string_lossy(),
+        tagger.to_string_lossy(),
+        path.to_string_lossy(),
+    );
+    let result = Process::new([python.as_ref(), "-I", tagger.as_ref(), "tag", path.as_ref()])
+        .timeout(3.minutes())
+        .run()
+        .await;
+
+    match result.map(|result| serde_json::from_str::<Output>(result.output().trim())) {
+        Ok(Ok(output)) => Some(Tagged {
+            tags: clean_tags(output.tags.into_iter().map(|tag| tag.name)),
+            embedding: output.embedding,
+        }),
+        _ => {
+            tracing::info!("tagging skipped: the model didn't answer");
+            None
+        }
+    }
+}
+
+/// The content type for a file extension, for files whose bytes don't say.
+pub fn mime_for_extension(extension: &str) -> &'static str {
+    match extension.to_lowercase().as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "m4a" => "audio/mp4",
+        "mp3" => "audio/mpeg",
+        "ogg" | "opus" => "audio/ogg",
+        "wav" => "audio/wav",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "txt" | "md" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Copies a plain file into the staging area that only the analysis job reads, readable by
+/// this user alone.
+pub async fn stage(plain: &Path, media: &Media) -> laravel::Result<()> {
+    let staging = media.staging_path();
+    private_dir(staging.parent().expect("staging directory")).await?;
+
+    if tokio::fs::rename(plain, &staging).await.is_err() {
+        tokio::fs::copy(plain, &staging).await?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600)).await?;
+    }
+
+    Ok(())
+}
+
+/// A plain file on disk that should become vault media.
+pub struct NewFile<'a> {
+    pub path: &'a Path,
+    pub title: String,
+    pub file_name: String,
+    pub folder_id: Option<u64>,
+    pub source_url: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// Encrypts a file found by a crawl or an Instagram import, files it, and queues its analysis.
+/// The plain file is moved into staging, then deleted by the analysis. A file the vault already
+/// holds is dropped instead, and gives `None`.
+pub async fn add_file(file: NewFile<'_>, public_key: &str) -> laravel::Result<Option<Media>> {
+    use laravel::model::{create, update};
+
+    use crate::jobs::AnalyzeMedia;
+    use crate::models::MediaStatus;
+
+    let fingerprint = fingerprint(file.path).await?;
+    if duplicate_of(&fingerprint).await?.is_some() {
+        let _ = tokio::fs::remove_file(file.path).await;
+        return Ok(None);
+    }
+
+    let extension = file
+        .file_name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension)
+        .unwrap_or_default();
+    let mime = mime_for_extension(extension);
+
+    let mut media = create!(Media {
+        folder_id: file.folder_id,
+        kind: MediaKind::from_mime(mime),
+        status: MediaStatus::Processing,
+        title: file.title.chars().take(500).collect::<String>(),
+        file_name: file.file_name.chars().take(500).collect::<String>(),
+        mime: mime,
+        duration: None::<f64>,
+        width: None::<u32>,
+        height: None::<u32>,
+        tags: laravel::db::Json(clean_tags(&file.tags)),
+        source_url: file.source_url,
+        sealed_key: None::<String>,
+        thumbnail_key: None::<String>,
+        vector_key: None::<String>,
+        remote_id: None::<u64>,
+        progress_total: None::<u64>,
+        error: None::<String>,
+    })
+    .await?;
+
+    let (size, sealed_key) = match seal(&media, file.path, public_key).await {
+        Ok(sealed) => sealed,
+        Err(error) => {
+            media.remove_files().await;
+            media.delete().await?;
+            return Err(error);
+        }
+    };
+    stage(file.path, &media).await?;
+    update!(media {
+        status: MediaStatus::Ready,
+        size: size,
+        sealed_key: Some(sealed_key),
+        content_hash: Some(fingerprint),
+    })
+    .await?;
+
+    AnalyzeMedia { media: media.clone() }.dispatch().await?;
+    Ok(Some(media))
+}

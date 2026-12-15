@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Runs the vault (http://localhost:8001) and, when it's there, the downloader (http://localhost:8000).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+DOWNLOADER_DIR="${DOWNLOADER_DIR:-video-downloader}"
+
+if [ -f "$DOWNLOADER_DIR/package.json" ]; then
+  exec npx concurrently --kill-others --names vault,downloader --prefix-colors cyan,magenta \
+    "npm run dev" "npm --prefix \"$DOWNLOADER_DIR\" run dev"
+fi
+
+echo "No downloader in ./$DOWNLOADER_DIR, starting the vault alone."
+exec npm run dev

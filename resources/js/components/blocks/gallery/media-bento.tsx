@@ -21,6 +21,9 @@ const hasPicture = (media: Media) =>
     hasThumbnail(media) &&
     (media.kind === 'video' || media.kind === 'image');
 
+/** The items the gallery shows: the latest four with a real picture. */
+const bentoPicks = (media: Media[]) => media.filter(hasPicture).slice(0, 4);
+
 /** Where each tile sits, by how many there are (gallery-01 uses four). */
 const LAYOUTS: Record<number, string[]> = {
     1: ['sm:col-span-4 sm:row-span-2'],
@@ -46,7 +49,7 @@ const MediaBento = ({
     onToggle?: (id: number, range: boolean) => void;
     onTrash?: (id: number) => void;
 }) => {
-    const picks = media.filter(hasPicture).slice(0, 4);
+    const picks = bentoPicks(media);
     if (!picks.length) return null;
     const layout = LAYOUTS[picks.length]!;
 
@@ -72,6 +75,43 @@ const MediaBento = ({
     );
 };
 
+/**
+ * Recent media as a packed photo gallery: picture tiles, with every seventh one
+ * twice the size so the wall doesn't look like a spreadsheet.
+ */
+const MediaGallery = ({
+    media,
+    className,
+    selected = new Set(),
+    onToggle,
+    onTrash,
+}: {
+    media: Media[];
+    className?: string;
+    selected?: Set<number>;
+    onToggle?: (id: number, range: boolean) => void;
+    onTrash?: (id: number) => void;
+}) => (
+    <div
+        className={cn(
+            'grid grid-flow-dense auto-rows-[9rem] grid-cols-2 gap-3 sm:auto-rows-[11rem] sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5',
+            className,
+        )}
+    >
+        {media.map((item, index) => (
+            <BentoTile
+                key={item.id}
+                media={item}
+                large={false}
+                className={index % 7 === 0 ? 'col-span-2 row-span-2' : undefined}
+                selected={selected.has(item.id)}
+                onToggle={onToggle}
+                onTrash={onTrash}
+            />
+        ))}
+    </div>
+);
+
 const BentoTile = ({
     media,
     large,
@@ -95,14 +135,13 @@ const BentoTile = ({
 
     return (
         <ContextMenu>
-            <ContextMenuTrigger className="group relative block rounded-2xl">
+            <ContextMenuTrigger className={cn('group relative block min-h-0 rounded-2xl', className)}>
                 <Card
                     className={cn(
-                        'group relative gap-0 overflow-hidden rounded-2xl border-none p-0 ring-0',
+                        'group relative size-full gap-0 overflow-hidden rounded-2xl border-none p-0 ring-0',
                         'after:pointer-events-none after:absolute after:inset-0 after:bg-linear-to-b after:from-transparent after:from-60% after:to-gray-950',
                         large && 'after:from-40%',
                         selected && 'ring-2 ring-primary',
-                        className,
                     )}
                 >
                     <Link
@@ -178,4 +217,4 @@ const BentoTile = ({
     );
 };
 
-export { MediaBento };
+export { MediaBento, MediaGallery, bentoPicks };

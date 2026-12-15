@@ -97,7 +97,7 @@ const MediaCard = memo(function MediaCard({ media, className, selected = false, 
 
     return (
         <ContextMenu>
-            <ContextMenuTrigger className="group relative block rounded-3xl [contain-intrinsic-size:auto_16rem] [content-visibility:auto]">
+            <ContextMenuTrigger className="group relative block rounded-3xl">
                 {card}
                 {onToggle ? (
                     <button

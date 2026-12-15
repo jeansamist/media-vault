@@ -1,6 +1,6 @@
 import { AppShell, LinkButton, useShell } from '@/components/app-shell';
 import { AppLayout } from '@/layouts/app-layout';
-import { MediaBento } from '@/components/blocks/gallery/media-bento';
+import { MediaBento, MediaGallery, bentoPicks } from '@/components/blocks/gallery/media-bento';
 import { LiveBadge, PageHeader, type Crumb, type PageTab } from '@/components/blocks/page-header/page-header';
 import { StatCard } from '@/components/blocks/statistics/stat-card';
 import { DeleteFolderDialog, FolderDialog } from '@/components/folder-dialogs';
@@ -118,10 +118,13 @@ export default function Index({
         () => (searching ? [] : media.filter((item) => isPending(item) || item.status === 'failed')),
         [media, searching],
     );
-    const grid = useMemo(
-        () => (inProgress.length ? media.filter((item) => !inProgress.includes(item)) : media),
-        [media, inProgress],
-    );
+    // On the home page the gallery already shows the latest pictures, so the grid skips them.
+    const grid = useMemo(() => {
+        const rest = inProgress.length ? media.filter((item) => !inProgress.includes(item)) : media;
+        if (!home) return rest;
+        const featured = new Set(bentoPicks(rest).map((item) => item.id));
+        return rest.filter((item) => !featured.has(item.id));
+    }, [media, inProgress, home]);
 
     useEffect(() => {
         setMedia((current) => {
@@ -437,7 +440,12 @@ export default function Index({
             ) : null}
 
             {home ? (
-                <MediaBento media={grid} selected={selected} onToggle={toggleSelection} onTrash={trashOne} />
+                <MediaBento
+                    media={inProgress.length ? media.filter((item) => !inProgress.includes(item)) : media}
+                    selected={selected}
+                    onToggle={toggleSelection}
+                    onTrash={trashOne}
+                />
             ) : null}
 
             {home && media.length ? (
@@ -510,7 +518,9 @@ export default function Index({
                     </div>
                 ) : null}
 
-                {grid.length ? (
+                {grid.length && home ? (
+                    <MediaGallery media={grid} selected={selected} onToggle={toggleSelection} onTrash={trashOne} />
+                ) : grid.length ? (
                     <div className={GRID}>
                         {grid.map((item) => (
                             <MediaCard

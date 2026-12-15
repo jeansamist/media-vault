@@ -414,16 +414,21 @@ const useLookahead = (before: Media[], after: Media[]) => {
     }, [before, after]);
 };
 
-/** How much slower the item underneath moves than the one being dragged off. */
-const PARALLAX = 0.3;
+/** How much slower each picture moves than its frame while dragging. */
+const PARALLAX = 0.25;
+const GAP = 16;
 
 /** Lets the photo arrows and keys ask the stage to slide instead of jumping. */
-const SlideContext = createContext<((direction: 'previous' | 'next') => void) | null>(null);
+const SlideContext = createContext<((direction: 'previous' | 'next' | null) => void) | null>(null);
+
+/** Width of the middle slot: wide on phones, leaving the neighbours a visible strip either side. */
+const slotOf = (width: number) => (width < 640 ? width * 0.84 : width * 0.74);
 
 /**
- * The viewer as a carousel: drag (touch) or swipe (trackpad) and the item slides away
- * while the next or previous one slides in underneath it, slower, for depth.
- * Let go past a third of the width to go there; otherwise it springs back.
+ * A carousel around the viewer: the previous and next items peek in, dimmed, either side.
+ * Drag (touch) or swipe (trackpad) and everything slides, the pictures a little slower than
+ * their frames; the item nearing the middle brightens and grows. Past a third of a step it
+ * goes there, otherwise it springs back.
  */
 const SwipeStage = ({
     media,
@@ -434,71 +439,98 @@ const SwipeStage = ({
     media: Media;
     previous?: Media | null;
     next?: Media | null;
-    /** Up to 10 items on each side, nearest first, loaded ahead of time. */
-    before?: Media[];
-    after?: Media[];
     children: ReactNode;
 }) => {
     const stage = useRef<HTMLDivElement>(null);
+    const [width, setWidth] = useState(0);
     const [offset, setOffset] = useState(0);
     const [animating, setAnimating] = useState(false);
     const drag = useRef<{ x: number; y: number; locked: boolean | null } | null>(null);
     const wheel = useRef<number | null>(null);
-    const width = () => stage.current?.clientWidth ?? 1;
 
-    // A new item arrived: show it in place, without sliding.
+    useEffect(() => {
+        const element = stage.current;
+        if (!element) return;
+        const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+        observer.observe(element);
+        setWidth(element.clientWidth);
+        return () => observer.disconnect();
+    }, []);
+
+    // The new item is now the middle one: put everything back in place, without sliding.
     useEffect(() => {
         setAnimating(false);
         setOffset(0);
     }, [media.id]);
 
+    // Nothing on either side: nothing to peek at, so the item keeps the full width.
+    const slot = previous || next ? slotOf(width || 1) : width || 1;
+    const step = slot + GAP;
+    const centre = ((width || slot) - slot) / 2;
+
     const clamp = (value: number) => {
         if (value > 0 && !previous) return value * 0.25;
         if (value < 0 && !next) return value * 0.25;
-        return value;
-    };
-
-    const settle = (value: number) => {
-        const direction = value > width() / 3 && previous ? 'previous' : value < -width() / 3 && next ? 'next' : null;
-        slide(direction);
+        return Math.max(-step, Math.min(step, value));
     };
 
     const slide = (direction: 'previous' | 'next' | null) => {
         setAnimating(true);
-        if (!direction) {
-            setOffset(0);
-            return;
-        }
-        const target = direction === 'next' ? next : previous;
+        const target = direction === 'next' ? next : direction === 'previous' ? previous : null;
         if (!target) return setOffset(0);
-        setOffset(direction === 'next' ? -width() : width());
-        window.setTimeout(() => router.visit(`/media/${target.id}`, STEP), 260);
+        setOffset(direction === 'next' ? -step : step);
+        window.setTimeout(() => router.visit(`/media/${target.id}`, STEP), 280);
     };
 
+    const settle = (value: number) => slide(value > step / 3 ? 'previous' : value < -step / 3 ? 'next' : null);
+
+    /** 0 in the middle, 1 one step away. */
+    const distance = (position: number) => Math.min(1, Math.abs(position + offset) / step);
+    const motion = cn(animating && 'transition-[transform,opacity] duration-[280ms] ease-out');
+
     const side = (item: Media, which: 'previous' | 'next') => {
-        const w = width();
-        const rest = which === 'previous' ? -w * PARALLAX : w * PARALLAX;
-        const shown = which === 'previous' ? Math.max(0, offset) : Math.max(0, -offset);
+        const position = which === 'previous' ? -step : step;
+        const away = distance(position);
         return (
             <div
+                key={item.id}
                 aria-hidden
-                className={cn('absolute inset-0', animating && 'transition-transform duration-[260ms] ease-out')}
-                style={{ transform: `translateX(${rest + offset * PARALLAX}px)` }}
+                onClick={() => slide(which)}
+                className={cn('absolute inset-y-0 cursor-pointer overflow-hidden rounded-2xl bg-black', motion)}
+                style={{
+                    left: centre,
+                    width: slot,
+                    opacity: 1 - 0.65 * away,
+                    transform: `translateX(${position + offset}px) scale(${1 - 0.08 * away})`,
+                }}
             >
-                <MediaThumb media={item} fit="contain" preview={false} showDuration={false} className="size-full" />
-                <div className="absolute inset-0 bg-black" style={{ opacity: 0.6 * (1 - Math.min(1, shown / w)) }} />
-                <span className="absolute bottom-4 left-1/2 max-w-[80%] -translate-x-1/2 truncate rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white">
-                    {which === 'previous' ? 'Previous' : 'Next'} · {item.title}
-                </span>
+                <div
+                    className={cn('size-full', motion)}
+                    style={{ transform: `translateX(${-(position + offset) * PARALLAX}px)` }}
+                >
+                    {item.kind === 'image' ? (
+                        <img src={streamUrl(item)} alt="" decoding="async" className="size-full object-contain" />
+                    ) : (
+                        <MediaThumb
+                            media={item}
+                            fit="contain"
+                            preview={false}
+                            showDuration={false}
+                            className="size-full"
+                        />
+                    )}
+                </div>
             </div>
         );
     };
+
+    const away = distance(0);
 
     return (
         <SlideContext.Provider value={slide}>
             <div
                 ref={stage}
-                className="relative touch-pan-y overflow-hidden rounded-2xl bg-black"
+                className="relative touch-pan-y overflow-hidden"
                 onPointerDown={(event) => {
                     if (event.pointerType === 'mouse') return;
                     drag.current = { x: event.clientX, y: event.clientY, locked: null };
@@ -525,23 +557,26 @@ const SwipeStage = ({
                 onWheel={(event) => {
                     if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
                     setAnimating(false);
-                    const nextOffset = clamp(offset - event.deltaX);
-                    setOffset(nextOffset);
+                    const moved = clamp(offset - event.deltaX);
+                    setOffset(moved);
                     // The gesture ends when the wheel events stop.
                     if (wheel.current) window.clearTimeout(wheel.current);
-                    wheel.current = window.setTimeout(() => settle(nextOffset), 120);
+                    wheel.current = window.setTimeout(() => settle(moved), 120);
                 }}
             >
                 {previous ? side(previous, 'previous') : null}
                 {next ? side(next, 'next') : null}
                 <div
-                    className={cn(
-                        'relative z-10 bg-black shadow-2xl',
-                        animating && 'transition-transform duration-[260ms] ease-out',
-                    )}
-                    style={{ transform: `translateX(${offset}px)` }}
+                    className={cn('relative z-10 mx-auto overflow-hidden rounded-2xl', motion)}
+                    style={{
+                        width: width ? slot : undefined,
+                        opacity: 1 - 0.65 * away,
+                        transform: `translateX(${offset}px) scale(${1 - 0.08 * away})`,
+                    }}
                 >
-                    {children}
+                    <div className={motion} style={{ transform: `translateX(${-offset * PARALLAX}px)` }}>
+                        {children}
+                    </div>
                 </div>
             </div>
         </SlideContext.Provider>

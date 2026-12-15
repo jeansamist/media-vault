@@ -79,6 +79,7 @@ pub struct Analysis {
     /// The sealed key of the encrypted thumbnail, if one could be cut.
     pub thumbnail_key: Option<String>,
     pub preview_key: Option<String>,
+    pub storyboard_key: Option<String>,
     /// The sealed key of the encrypted embedding, if the model ran.
     pub vector_key: Option<String>,
     pub tags: Vec<String>,
@@ -90,7 +91,11 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
     let visual = matches!(media.kind, MediaKind::Video | MediaKind::Image | MediaKind::Audio);
 
     let info = if visual {
-        inspect(&config, plain).await.unwrap_or_default()
+        match inspect(&config, plain).await {
+            Ok(info) => info,
+            Err(error) if media.kind == MediaKind::Video => return Err(error),
+            Err(_) => Info::default(),
+        }
     } else {
         Info::default()
     };
@@ -99,12 +104,27 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
     } else {
         None
     };
+    if media.kind == MediaKind::Video && thumbnail.is_none() {
+        return Err(laravel::Error::msg("Could not generate a video thumbnail."));
+    }
     let preview = match (media.kind, info.duration) {
         (MediaKind::Video, Some(duration)) if duration.is_finite() && duration > 0.0 => {
             animated_preview(&config, plain, duration).await
         }
         _ => None,
     };
+    if media.kind == MediaKind::Video && preview.is_none() {
+        return Err(laravel::Error::msg("Could not generate the hover preview."));
+    }
+    let storyboard = match (media.kind, info.duration) {
+        (MediaKind::Video, Some(duration)) if duration.is_finite() && duration > 0.0 => {
+            timeline_sprite(&config, plain, duration).await
+        }
+        _ => None,
+    };
+    if media.kind == MediaKind::Video && storyboard.is_none() {
+        return Err(laravel::Error::msg("Could not generate timeline preview images."));
+    }
     let thumbnail_file = match &thumbnail {
         Some(bytes) if media.kind == MediaKind::Audio => {
             let path = media.staging_path().with_extension("jpg");
@@ -151,15 +171,60 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
         None => None,
     };
 
+    let storyboard_key = match storyboard {
+        Some(bytes) => {
+            let key = crypto::new_file_key();
+            sealed_file::seal_bytes(&bytes, &media.storyboard_path(), &key).await?;
+            Some(crypto::seal_file_key(public_key, &key)?)
+        }
+        None => None,
+    };
+
     Ok(Analysis {
         duration: info.duration,
         width: info.width,
         height: info.height,
         thumbnail_key,
         preview_key,
+        storyboard_key,
         vector_key,
         tags,
     })
+}
+
+/// Creates a compact 5-by-4 JPEG sprite for seeking along a video's timeline.
+async fn timeline_sprite(config: &Vault, path: &Path, duration: f64) -> Option<Vec<u8>> {
+    const FRAMES: usize = 20;
+    let path = path.to_string_lossy().into_owned();
+    let rate = FRAMES as f64 / duration;
+    let filter = format!(
+        "fps={rate:.8},scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=5x4"
+    );
+    let result = Process::new([
+        config.ffmpeg.clone(),
+        "-v".into(),
+        "error".into(),
+        "-i".into(),
+        path,
+        "-vf".into(),
+        filter,
+        "-frames:v".into(),
+        "1".into(),
+        "-f".into(),
+        "image2pipe".into(),
+        "-c:v".into(),
+        "mjpeg".into(),
+        "-q:v".into(),
+        "5".into(),
+        "pipe:1".into(),
+    ])
+    .timeout(5.minutes())
+    .run()
+    .await
+    .ok()?;
+
+    let bytes = result.output_bytes().to_vec();
+    (result.successful() && !bytes.is_empty()).then_some(bytes)
 }
 
 /// Makes a small looping WebP from six short clips at random points in the source video.

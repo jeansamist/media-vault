@@ -23,6 +23,8 @@ export const thumbnailUrl = (media: Pick<Media, 'id' | 'updated_at'>) =>
     `/media/${media.id}/thumbnail?v=${encodeURIComponent(media.updated_at)}`;
 export const previewUrl = (media: Pick<Media, 'id' | 'updated_at'>) =>
     `/media/${media.id}/preview?v=${encodeURIComponent(media.updated_at)}`;
+export const storyboardUrl = (media: Pick<Media, 'id' | 'updated_at'>) =>
+    `/media/${media.id}/storyboard.vtt?v=${encodeURIComponent(media.updated_at)}`;
 export const fileUrl = (media: Pick<Media, 'id'>) => `/media/${media.id}/file`;
 
 /** Still being imported or encrypted: not playable yet. */

@@ -1,6 +1,6 @@
 import '@videojs/react/video/skin.css';
 
-import { recordView, streamUrl, thumbnailUrl } from '@/lib/media';
+import { recordView, storyboardUrl, streamUrl, thumbnailUrl } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
 import { Video, VideoPlayer, VideoSkin, usePlayer } from '@videojs/react/video';
@@ -31,8 +31,14 @@ const VaultPlayer = ({ media, autoPlay, className }: VaultPlayerProps) => (
         title={media.title}
         poster={media.analysis === 'done' ? thumbnailUrl(media) : undefined}
     >
-        <VideoSkin className={cn('w-full overflow-hidden bg-black', className)} style={SKIN_THEME}>
-            <Video src={streamUrl(media)} playsInline preload="metadata" autoPlay={autoPlay} />
+        <VideoSkin
+            className={cn('w-full overflow-hidden bg-black', className)}
+            style={SKIN_THEME}
+            renderThumbnail={<img alt="" loading="lazy" fetchPriority="low" />}
+        >
+            <Video src={streamUrl(media)} playsInline preload="metadata" autoPlay={autoPlay}>
+                <track kind="metadata" label="thumbnails" src={storyboardUrl(media)} default />
+            </Video>
         </VideoSkin>
         <WatchReporter media={media} />
     </VideoPlayer>

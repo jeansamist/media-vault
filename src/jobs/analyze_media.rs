@@ -12,18 +12,24 @@ pub struct AnalyzeMedia {
     pub media: Media,
 }
 
-#[job(name = "media.analyze", timeout = 30.minutes(), tries = 1)]
+#[job(name = "media.analyze", timeout = 30.minutes(), tries = 3)]
 impl AnalyzeMedia {
     async fn handle(self) -> laravel::Result<()> {
         let media = self.media;
         let staging = media.staging_path();
 
-        let result = analyze(&media).await;
-        let _ = tokio::fs::remove_file(&staging).await;
-
-        if let Err(error) = result {
-            tracing::warn!(media = media.id, %error, "analysis failed");
-            update!(Media::query().filter(Media::id.eq(media.id)) { analysis: Analysis::Failed }).await?;
+        match analyze(&media).await {
+            Ok(()) => {
+                let _ = tokio::fs::remove_file(&staging).await;
+            }
+            Err(error) => {
+                tracing::warn!(media = media.id, %error, "analysis failed; source retained for retry");
+                update!(Media::query().filter(Media::id.eq(media.id)) {
+                    analysis: Analysis::Failed,
+                    error: Some(error.to_string()),
+                })
+                .await?;
+            }
         }
 
         Ok(())
@@ -60,6 +66,7 @@ async fn analyze(media: &Media) -> laravel::Result<()> {
         height: analysis.height,
         thumbnail_key: analysis.thumbnail_key,
         preview_key: analysis.preview_key,
+        storyboard_key: analysis.storyboard_key,
         vector_key: analysis.vector_key,
         tags: Json(tags),
         analysis: Analysis::Done,

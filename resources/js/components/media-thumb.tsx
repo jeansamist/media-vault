@@ -2,7 +2,7 @@ import { formatDuration } from '@/lib/format';
 import { KIND_ICONS, isPending, previewUrl, thumbnailUrl } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface MediaThumbProps {
     media: Media;
@@ -19,12 +19,28 @@ const MediaThumb = ({ media, className, showDuration = true }: MediaThumbProps) 
     const [failed, setFailed] = useState(false);
     const [previewFailed, setPreviewFailed] = useState(false);
     const [previewing, setPreviewing] = useState(false);
+    const container = useRef<HTMLDivElement>(null);
     const Icon = KIND_ICONS[media.kind];
     const length = showDuration ? formatDuration(media.duration) : null;
     const canShow = !isPending(media) && media.analysis === 'done' && !failed;
 
+    useEffect(() => {
+        const element = container.current;
+        if (!element || media.kind !== 'video' || !canShow || previewFailed) return;
+        const observer = new IntersectionObserver(([entry]) => {
+            if (!entry?.isIntersecting) return;
+            observer.disconnect();
+            const image = new Image();
+            image.onerror = () => setPreviewFailed(true);
+            image.src = previewUrl(media);
+        }, { rootMargin: '650px 0px' });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [media.id, media.updated_at, media.kind, canShow, previewFailed]);
+
     return (
         <div
+            ref={container}
             className={cn('relative overflow-hidden bg-muted', className)}
             onMouseEnter={() => {
                 if (media.kind !== 'video' || !canShow || previewFailed) return;

@@ -31,7 +31,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { hostOf } from '@/lib/media';
 import { relativeTime } from '@/lib/time';
 import type { Folder, InstagramImport, RunStatus, Source } from '@/types/vault';
-import { Link, router, usePage, usePoll } from '@inertiajs/react';
+import { useLiveReload } from '@/hooks/use-live-reload';
+import { Link, router, usePage } from '@inertiajs/react';
 import {
     CameraIcon,
     CheckIcon,
@@ -66,11 +67,7 @@ export default function Index({ sources, instagram, folders }: Props) {
     const [adding, setAdding] = useState(false);
 
     const working = sources.some((source) => busy(source.status)) || instagram.some((run) => busy(run.status));
-    const { start, stop } = usePoll(3000, { only: ['sources', 'instagram'] }, { autoStart: false });
-    useEffect(() => {
-        if (working) start();
-        else stop();
-    }, [working, start, stop]);
+    useLiveReload('/events/sources', ['sources', 'instagram'], working);
 
     const showTab = (next: Tab, only = ['sources']) =>
         router.get('/sources', next === 'instagram' ? { tab: next } : {}, {

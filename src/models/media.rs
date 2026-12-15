@@ -79,6 +79,9 @@ pub struct Media {
     /// The separately encrypted animated preview shown when hovering a video.
     #[serde(skip)]
     pub preview_key: Option<String>,
+    /// Encrypted contact sheet used for timeline scrubbing previews.
+    #[serde(skip)]
+    pub storyboard_key: Option<String>,
     /// The encrypted CLIP embedding used for visual similarity.
     #[serde(skip)]
     pub vector_key: Option<String>,
@@ -137,6 +140,11 @@ impl Media {
         storage().join(format!("{}.preview.bin", self.id))
     }
 
+    /// The encrypted thumbnail sprite used by the player's seek bar.
+    pub fn storyboard_path(&self) -> PathBuf {
+        storage().join(format!("{}.storyboard.bin", self.id))
+    }
+
     /// Where a plain file waits while it's encrypted. Deleted as soon as that's done.
     pub fn staging_path(&self) -> PathBuf {
         storage().join("staging").join(self.id.to_string())
@@ -149,6 +157,7 @@ impl Media {
             self.thumbnail_path(),
             self.vector_path(),
             self.preview_path(),
+            self.storyboard_path(),
             self.staging_path(),
         ] {
             let _ = tokio::fs::remove_file(path).await;

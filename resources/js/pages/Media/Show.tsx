@@ -71,8 +71,9 @@ import {
   streamUrl,
 } from "@/lib/media";
 import { relativeTime } from "@/lib/time";
+import { useLiveReload } from "@/hooks/use-live-reload";
 import type { Folder, Media } from "@/types/vault";
-import { Link, router, usePoll } from "@inertiajs/react";
+import { Link, router } from "@inertiajs/react";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -106,15 +107,11 @@ export default function Show({ media, related, trail, folders }: Props) {
 
   const analyzing =
     media.analysis === "pending" || media.analysis === "running";
-  const { start, stop } = usePoll(
-    3000,
-    { only: ["media", "related"] },
-    { autoStart: false },
-  );
-  useEffect(() => {
-    if (analyzing) start();
-    else stop();
-  }, [analyzing, start, stop]);
+  const analysisStalled =
+    media.status === "ready" &&
+    media.analysis === "pending" &&
+    Date.now() - new Date(media.updated_at).getTime() > 2 * 60 * 1000;
+  useLiveReload(`/events/media/${media.id}`, ["media", "related"], analyzing);
 
   useEffect(() => setAside(null), [media.id]);
 
@@ -198,6 +195,11 @@ export default function Show({ media, related, trail, folders }: Props) {
             <Button size="sm" variant="outline" onClick={() => setMoving(true)}>
               <FolderInputIcon data-icon="inline-start" /> Move
             </Button>
+            {media.status === "ready" && (media.analysis === "failed" || analysisStalled) ? (
+              <Button size="sm" variant="outline" onClick={() => router.post(`/media/${media.id}/elements`)}>
+                <SparklesIcon data-icon="inline-start" /> Generate elements
+              </Button>
+            ) : null}
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={

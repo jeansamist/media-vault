@@ -259,12 +259,12 @@ const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: F
             {media.kind === 'video' ? (
                 <video
                     ref={video}
-                    src={near ? streamUrl(media) : undefined}
+                    src={active ? streamUrl(media) : undefined}
                     poster={media.analysis === 'done' ? thumbnailUrl(media) : undefined}
                     muted={muted}
                     loop
                     playsInline
-                    preload={near ? 'auto' : 'none'}
+                    preload={active ? 'auto' : 'none'}
                     onClick={togglePlay}
                     className="relative z-10 max-h-full max-w-full cursor-pointer object-contain"
                 />

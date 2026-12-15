@@ -5,6 +5,7 @@ use crate::models::{Analysis, Media, storage};
 
 /// Longer than any crawl or Instagram run may last (2 hours), so a live run's files are never touched.
 const RUN_FOLDER_AGE: Duration = Duration::from_secs(3 * 60 * 60);
+const FAILED_ANALYSIS_SOURCE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Removes plain copies and encrypted files nothing points at any more, so an interrupted job
 /// can't leave a second copy of a file behind.
@@ -18,9 +19,14 @@ pub async fn sweep_storage() -> laravel::Result<()> {
             let name = entry.file_name().to_string_lossy().into_owned();
             let stale = match name.parse::<u64>() {
                 // A plain copy outlives its use once analysis has finished, or its media is gone.
-                Ok(id) => Media::find(id)
-                    .await?
-                    .is_none_or(|media| matches!(media.analysis, Analysis::Done | Analysis::Failed)),
+                Ok(id) => match Media::find(id).await? {
+                    None => true,
+                    Some(media) => match media.analysis {
+                        Analysis::Done => true,
+                        Analysis::Failed => older_than(&path, FAILED_ANALYSIS_SOURCE_AGE),
+                        _ => false,
+                    },
+                },
                 Err(_) => older_than(&path, RUN_FOLDER_AGE),
             };
             if stale {

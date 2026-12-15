@@ -6,6 +6,8 @@ use serde_json::json;
 
 use crate::models::{Folder, Media, MediaKind};
 
+const PAGE_SIZE: u64 = 60;
+
 #[laravel::query]
 pub struct Filters {
     pub folder: Option<u64>,
@@ -13,6 +15,22 @@ pub struct Filters {
     pub tag: Option<String>,
     #[default]
     pub q: String,
+}
+
+#[laravel::query]
+pub struct MoreFilters {
+    pub folder: Option<u64>,
+    pub kind: Option<MediaKind>,
+    pub tag: Option<String>,
+    #[default]
+    pub q: String,
+    pub cursor: Option<u64>,
+}
+
+#[derive(serde::Serialize)]
+pub struct MediaPage {
+    pub media: Vec<Media>,
+    pub has_more: bool,
 }
 
 /// The library. Inside a folder it shows that folder's subfolders and media; at the top it
@@ -27,23 +45,20 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Page> {
     let q = filters.q.trim();
     let searching = filters.kind.is_some() || tag.is_some() || !q.is_empty();
 
-    let mut query = Media::query()
-        .filter(Media::trashed_at.is_null())
-        .order_by(Media::id.desc())
-        .limit(300);
-    if let Some(folder) = &folder {
-        query = query.filter(Media::folder_id.eq(folder.id));
+    let mut media = page(
+        Filters {
+            folder: filters.folder,
+            kind: filters.kind,
+            tag: tag.map(str::to_owned),
+            q: q.to_owned(),
+        },
+        None,
+    )
+    .await?;
+    let has_more = media.len() > PAGE_SIZE as usize;
+    if has_more {
+        media.pop();
     }
-    if let Some(kind) = filters.kind {
-        query = query.filter(Media::kind.eq(kind));
-    }
-    if let Some(tag) = tag {
-        query = query.filter(Media::tags.json_contains(tag));
-    }
-    if !q.is_empty() {
-        query = query.filter(Media::title.contains(q));
-    }
-    let media = query.get().await?;
 
     let everything = Media::query().filter(Media::trashed_at.is_null()).get().await?;
     let all_folders = Folder::query().order_by(Folder::name.asc()).get().await?;
@@ -86,6 +101,7 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Page> {
         "Library/Index",
         props! {
             media,
+            has_more,
             folder,
             trail,
             subfolders => if searching { Vec::new() } else { subfolders },
@@ -96,4 +112,47 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Page> {
             used => everything.iter().map(|item| item.size).sum::<u64>(),
         },
     ))
+}
+
+pub async fn more(Query(filters): Query<MoreFilters>) -> laravel::Result<Json<MediaPage>> {
+    let mut media = page(
+        Filters {
+            folder: filters.folder,
+            kind: filters.kind,
+            tag: filters.tag,
+            q: filters.q,
+        },
+        filters.cursor,
+    )
+    .await?;
+    let has_more = media.len() > PAGE_SIZE as usize;
+    if has_more {
+        media.pop();
+    }
+    Ok(Json(MediaPage { media, has_more }))
+}
+
+async fn page(filters: Filters, cursor: Option<u64>) -> laravel::Result<Vec<Media>> {
+    let tag = filters.tag.as_deref().map(str::trim).filter(|tag| !tag.is_empty());
+    let q = filters.q.trim();
+    let mut query = Media::query()
+        .filter(Media::trashed_at.is_null())
+        .order_by(Media::id.desc())
+        .limit(PAGE_SIZE + 1);
+    if let Some(folder) = filters.folder {
+        query = query.filter(Media::folder_id.eq(folder));
+    }
+    if let Some(kind) = filters.kind {
+        query = query.filter(Media::kind.eq(kind));
+    }
+    if let Some(tag) = tag {
+        query = query.filter(Media::tags.json_contains(tag));
+    }
+    if !q.is_empty() {
+        query = query.filter(Media::title.contains(q));
+    }
+    if let Some(cursor) = cursor {
+        query = query.filter(Media::id.lt(cursor));
+    }
+    query.get().await
 }

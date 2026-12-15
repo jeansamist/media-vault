@@ -28,7 +28,7 @@ import {
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import { formatBytes, formatDuration } from '@/lib/format';
-import { KIND_ICONS, fileUrl, hostOf, recordView, streamUrl } from '@/lib/media';
+import { KIND_ICONS, fileUrl, hasThumbnail, hostOf, recordView, streamUrl, thumbnailUrl } from '@/lib/media';
 import { relativeTime } from '@/lib/time';
 import { useLiveReload } from '@/hooks/use-live-reload';
 import type { Folder, Media } from '@/types/vault';
@@ -56,9 +56,22 @@ interface Props {
     /** The newer and older photo around this one, for the arrows. */
     previous?: Media | null;
     next?: Media | null;
+    /** Up to 10 items on each side, nearest first, loaded ahead of time. */
+    before?: Media[];
+    after?: Media[];
 }
 
-export default function Show({ media, related, trail, folders, previous = null, next = null }: Props) {
+export default function Show({
+    media,
+    related,
+    trail,
+    folders,
+    previous = null,
+    next = null,
+    before = [],
+    after = [],
+}: Props) {
+    useLookahead(before, after);
     const [editing, setEditing] = useState(false);
     const [moving, setMoving] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -361,9 +374,44 @@ const ImageViewer = ({ media, previous, next }: { media: Media; previous: number
 
 /** Moving between photos keeps "More like this" as it is instead of recomputing it. */
 const STEP: { only: string[]; preserveScroll: boolean; preserveState: boolean } = {
-    only: ['media', 'previous', 'next', 'trail'],
+    only: ['media', 'previous', 'next', 'before', 'after', 'trail'],
     preserveScroll: true,
     preserveState: true,
+};
+
+/**
+ * Warms the browser cache with the items on both sides, nearest first, so stepping through
+ * them shows each one at once. Photos load in full; other kinds load their thumbnail.
+ */
+const useLookahead = (before: Media[], after: Media[]) => {
+    useEffect(() => {
+        const order: Media[] = [];
+        for (let i = 0; i < Math.max(before.length, after.length); i++) {
+            if (after[i]) order.push(after[i]);
+            if (before[i]) order.push(before[i]);
+        }
+        const images: HTMLImageElement[] = [];
+        let cancelled = false;
+        let index = 0;
+        // Two at a time, so the photo on screen keeps the bandwidth it needs.
+        const pump = () => {
+            if (cancelled || index >= order.length) return;
+            const item = order[index++];
+            const src = item.kind === 'image' ? streamUrl(item) : hasThumbnail(item) ? thumbnailUrl(item) : null;
+            if (!src) return pump();
+            const image = new Image();
+            image.decoding = 'async';
+            image.onload = image.onerror = pump;
+            image.src = src;
+            images.push(image);
+        };
+        pump();
+        pump();
+        return () => {
+            cancelled = true;
+            images.forEach((image) => (image.onload = image.onerror = null));
+        };
+    }, [before, after]);
 };
 
 /** How much slower the item underneath moves than the one being dragged off. */
@@ -386,6 +434,9 @@ const SwipeStage = ({
     media: Media;
     previous?: Media | null;
     next?: Media | null;
+    /** Up to 10 items on each side, nearest first, loaded ahead of time. */
+    before?: Media[];
+    after?: Media[];
     children: ReactNode;
 }) => {
     const stage = useRef<HTMLDivElement>(null);

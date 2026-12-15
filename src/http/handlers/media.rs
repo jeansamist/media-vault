@@ -102,7 +102,8 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
         None => Vec::new(),
     };
     let folders = Folder::query().order_by(Folder::name.asc()).get().await?;
-    let (previous, next) = (neighbour(&media, true).await?, neighbour(&media, false).await?);
+    let (before, after) = (neighbours(&media, true).await?, neighbours(&media, false).await?);
+    let (previous, next) = (before.first().cloned(), after.first().cloned());
 
     // Stepping through photos asks for just the photo; the suggestions stay as they were.
     let id = media.id;
@@ -110,13 +111,16 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
 
     Ok(inertia::render(
         "Media/Show",
-        props! { media, related => related, trail, folders, previous, next },
+        props! { media, related => related, trail, folders, previous, next, before, after },
     ))
 }
 
-/// The item of the same kind before (newer) or after (older) this one in library order: within
-/// its folder, or across the library when it has none.
-async fn neighbour(media: &Media, newer: bool) -> laravel::Result<Option<Media>> {
+/// How many items on each side the page loads ahead, so stepping through feels instant.
+const LOOKAHEAD: u64 = 10;
+
+/// The items of the same kind before (newer) or after (older) this one in library order, nearest
+/// first: within its folder, or across the library when it has none.
+async fn neighbours(media: &Media, newer: bool) -> laravel::Result<Vec<Media>> {
     let mut query = Media::query()
         .filter(Media::trashed_at.is_null())
         .filter(Media::kind.eq(media.kind))
@@ -129,14 +133,16 @@ async fn neighbour(media: &Media, newer: bool) -> laravel::Result<Option<Media>>
             query
                 .filter(Media::id.gt(media.id))
                 .order_by(Media::id.asc())
-                .first()
+                .limit(LOOKAHEAD)
+                .get()
                 .await?
         }
         false => {
             query
                 .filter(Media::id.lt(media.id))
                 .order_by(Media::id.desc())
-                .first()
+                .limit(LOOKAHEAD)
+                .get()
                 .await?
         }
     };

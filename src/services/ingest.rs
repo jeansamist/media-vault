@@ -2,6 +2,7 @@
 //! it's playable; analysis runs later in a queued job to read its length and size, cut a
 //! thumbnail and tag it. Both need only the vault's public key.
 
+use rand_core::{OsRng, RngCore};
 use std::path::Path;
 
 use laravel::prelude::*;
@@ -62,6 +63,7 @@ pub async fn duplicate_of(fingerprint: &str) -> laravel::Result<Option<Media>> {
     use crate::models::MediaStatus;
 
     Media::query()
+        .filter(Media::trashed_at.is_null())
         .filter(Media::content_hash.eq(fingerprint.to_owned()))
         .filter(Media::status.eq(MediaStatus::Ready))
         .first()
@@ -76,6 +78,7 @@ pub struct Analysis {
     pub height: Option<u32>,
     /// The sealed key of the encrypted thumbnail, if one could be cut.
     pub thumbnail_key: Option<String>,
+    pub preview_key: Option<String>,
     /// The sealed key of the encrypted embedding, if the model ran.
     pub vector_key: Option<String>,
     pub tags: Vec<String>,
@@ -95,6 +98,12 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
         thumbnail(&config, plain, media.kind, info.duration).await
     } else {
         None
+    };
+    let preview = match (media.kind, info.duration) {
+        (MediaKind::Video, Some(duration)) if duration.is_finite() && duration > 0.0 => {
+            animated_preview(&config, plain, duration).await
+        }
+        _ => None,
     };
     let thumbnail_file = match &thumbnail {
         Some(bytes) if media.kind == MediaKind::Audio => {
@@ -133,14 +142,84 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
         None => None,
     };
 
+    let preview_key = match preview {
+        Some(bytes) => {
+            let key = crypto::new_file_key();
+            sealed_file::seal_bytes(&bytes, &media.preview_path(), &key).await?;
+            Some(crypto::seal_file_key(public_key, &key)?)
+        }
+        None => None,
+    };
+
     Ok(Analysis {
         duration: info.duration,
         width: info.width,
         height: info.height,
         thumbnail_key,
+        preview_key,
         vector_key,
         tags,
     })
+}
+
+/// Makes a small looping WebP from six short clips at random points in the source video.
+async fn animated_preview(config: &Vault, path: &Path, duration: f64) -> Option<Vec<u8>> {
+    const CLIPS: usize = 6;
+    const CLIP_SECONDS: f64 = 1.2;
+    let mut starts = (0..CLIPS)
+        .map(|_| {
+            let sample = OsRng.next_u32() as f64 / u32::MAX as f64;
+            sample * (duration - CLIP_SECONDS).max(0.0)
+        })
+        .collect::<Vec<_>>();
+    starts.sort_by(f64::total_cmp);
+
+    let mut graph = String::from("[0:v]split=6");
+    for index in 0..CLIPS {
+        graph.push_str(&format!("[v{index}]"));
+    }
+    graph.push(';');
+    for (index, start) in starts.iter().enumerate() {
+        graph.push_str(&format!(
+            "[v{index}]trim=start={start:.3}:duration={CLIP_SECONDS},setpts=PTS-STARTPTS,fps=5,scale='min(480,iw)':-2:flags=fast_bilinear,setsar=1[o{index}];"
+        ));
+    }
+    for index in 0..CLIPS {
+        graph.push_str(&format!("[o{index}]"));
+    }
+    graph.push_str(&format!("concat=n={CLIPS}:v=1:a=0[out]"));
+
+    let path = path.to_string_lossy().into_owned();
+    let result = Process::new([
+        config.ffmpeg.clone(),
+        "-v".into(),
+        "error".into(),
+        "-i".into(),
+        path,
+        "-filter_complex".into(),
+        graph,
+        "-map".into(),
+        "[out]".into(),
+        "-an".into(),
+        "-loop".into(),
+        "0".into(),
+        "-c:v".into(),
+        "libwebp_anim".into(),
+        "-quality".into(),
+        "55".into(),
+        "-preset".into(),
+        "picture".into(),
+        "-f".into(),
+        "webp".into(),
+        "pipe:1".into(),
+    ])
+    .timeout(5.minutes())
+    .run()
+    .await
+    .ok()?;
+
+    let bytes = result.output_bytes().to_vec();
+    (result.successful() && !bytes.is_empty()).then_some(bytes)
 }
 
 #[derive(Debug, Default)]

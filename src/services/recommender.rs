@@ -43,6 +43,7 @@ impl Catalog {
     /// Loads every ready item and its embedding.
     pub async fn load(secret: &VaultSecret) -> laravel::Result<Self> {
         let media = Media::query()
+            .filter(Media::trashed_at.is_null())
             .filter(Media::status.eq(MediaStatus::Ready))
             .get()
             .await?;

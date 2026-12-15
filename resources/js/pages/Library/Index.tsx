@@ -39,7 +39,7 @@ import {
     Trash2Icon,
     XIcon,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 interface Props {
     media: Media[];
@@ -63,11 +63,74 @@ export default function Index({ media, folder, trail, subfolders, folders, tags,
     const [creating, setCreating] = useState(false);
     const [editing, setEditing] = useState(false);
     const [removing, setRemoving] = useState(false);
+    const [selected, setSelected] = useState<Set<number>>(() => new Set());
+    const selectionAnchor = useRef<number | null>(null);
 
     const searching = Boolean(filters.kind || filters.tag || filters.q);
     const home = !folder && !searching;
     const changing = media.some(isChanging);
     const complete = media.length < PAGE_LIMIT;
+
+    useEffect(() => {
+        setSelected(new Set());
+        selectionAnchor.current = null;
+    }, [filters.folder, filters.kind, filters.tag, filters.q]);
+
+    const toggleSelection = useCallback((id: number, range: boolean) => {
+        setSelected((current) => {
+            const next = new Set(current);
+            if (range && selectionAnchor.current !== null) {
+                const from = media.findIndex((item) => item.id === selectionAnchor.current);
+                const to = media.findIndex((item) => item.id === id);
+                if (from >= 0 && to >= 0) {
+                    media.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((item) => next.add(item.id));
+                    return next;
+                }
+            }
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            selectionAnchor.current = id;
+            return next;
+        });
+    }, [media]);
+
+    const trashSelected = useCallback(() => {
+        const ids = [...selected];
+        if (!ids.length) return;
+        router.post('/trash/bulk', { ids }, { preserveScroll: true, onSuccess: () => setSelected(new Set()) });
+    }, [selected]);
+
+    useEffect(() => {
+        const keyboard = (event: KeyboardEvent) => {
+            const target = event.target as HTMLElement | null;
+            if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+                event.preventDefault();
+                setSelected(new Set(media.map((item) => item.id)));
+                selectionAnchor.current = media[0]?.id ?? null;
+            } else if (event.key === 'Escape') {
+                setSelected(new Set());
+                selectionAnchor.current = null;
+            } else if ((event.key === 'Delete' || event.key === 'Backspace') && selected.size) {
+                event.preventDefault();
+                trashSelected();
+            } else if (event.shiftKey && ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(event.key)) {
+                const active = document.activeElement?.closest<HTMLElement>('[data-select-media]');
+                const current = Number(active?.dataset.selectMedia);
+                const index = media.findIndex((item) => item.id === current);
+                if (index < 0) return;
+                event.preventDefault();
+                const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+                const next = media[Math.max(0, Math.min(media.length - 1, index + step))];
+                if (next) {
+                    toggleSelection(next.id, true);
+                    document.querySelector<HTMLElement>(`[data-select-media="${next.id}"]`)?.focus();
+                }
+            }
+        };
+        window.addEventListener('keydown', keyboard);
+        return () => window.removeEventListener('keydown', keyboard);
+    }, [media, selected.size, toggleSelection, trashSelected]);
 
     const { start, stop } = usePoll(
         2000,
@@ -227,7 +290,13 @@ export default function Index({ media, folder, trail, subfolders, folders, tags,
             ) : null}
 
             {!searching ? (
-                <MediaBento media={media} className={home ? undefined : 'sm:auto-rows-[10rem] lg:auto-rows-[12rem]'} />
+                <MediaBento
+                    media={media}
+                    selected={selected}
+                    onToggle={toggleSelection}
+                    onTrash={(id) => router.post('/trash/bulk', { ids: [id] }, { preserveScroll: true })}
+                    className={home ? undefined : 'sm:auto-rows-[10rem] lg:auto-rows-[12rem]'}
+                />
             ) : null}
 
             {home && media.length ? (
@@ -295,13 +364,29 @@ export default function Index({ media, folder, trail, subfolders, folders, tags,
                 {media.length ? (
                     <div className="grid grid-cols-1 gap-x-3 gap-y-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                         {media.map((item) => (
-                            <MediaCard key={item.id} media={item} />
+                            <MediaCard
+                                key={item.id}
+                                media={item}
+                                selected={selected.has(item.id)}
+                                onToggle={toggleSelection}
+                                onTrash={(id) => router.post('/trash/bulk', { ids: [id] }, { preserveScroll: true })}
+                            />
                         ))}
                     </div>
                 ) : (
                     <EmptyLibrary searching={searching} inFolder={Boolean(folder)} hasFolders={subfolders.length > 0} />
                 )}
             </section>
+
+            {selected.size ? (
+                <div className="fixed inset-x-4 bottom-4 z-30 mx-auto flex max-w-xl items-center gap-3 rounded-2xl border bg-card p-3 shadow-2xl">
+                    <span className="min-w-0 flex-1 text-sm font-medium">{selected.size} selected</span>
+                    <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>Clear</Button>
+                    <Button size="sm" variant="destructive" onClick={trashSelected}>
+                        <Trash2Icon data-icon="inline-start" /> Move to trash
+                    </Button>
+                </div>
+            ) : null}
 
             <FolderDialog open={creating} onOpenChange={setCreating} folders={folders} parent={folder?.id ?? null} />
             {folder ? (

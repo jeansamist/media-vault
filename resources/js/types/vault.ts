@@ -23,6 +23,7 @@ export interface Media {
     progress_bytes: number;
     progress_total: number | null;
     error: string | null;
+    trashed_at: string | null;
     created_at: string;
     updated_at: string;
 }

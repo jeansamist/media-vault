@@ -6,7 +6,7 @@ use crate::support::sealed_response::sealed_response;
 
 /// The decrypted file as a download, under its original name.
 pub async fn show(session: Session, media: Media, request: Request) -> laravel::Result<Response> {
-    laravel::abort_unless(media.is_ready(), 404)?;
+    laravel::abort_unless(media.is_ready() && !media.is_trashed(), 404)?;
     let secret = keyring::current(&session).or_abort(401)?;
     let key = secret.open_file_key(media.sealed_key.as_deref().unwrap_or_default())?;
 

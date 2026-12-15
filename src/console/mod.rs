@@ -7,7 +7,7 @@ use laravel::prelude::*;
 use laravel::schedule::{self, Schedule};
 
 use crate::jobs::CheckSource;
-use crate::models::{RunStatus, Source};
+use crate::models::{Media, RunStatus, Source};
 
 pub use sweep::sweep_storage;
 
@@ -23,6 +23,24 @@ fn schedule(schedule: &mut Schedule) {
         .name("sweep-storage")
         .hourly()
         .without_overlapping();
+    schedule
+        .call(purge_trash)
+        .name("purge-trash")
+        .daily()
+        .without_overlapping();
+}
+
+/// Permanently removes media that has spent 30 days in the trash.
+pub async fn purge_trash() -> laravel::Result<()> {
+    let cutoff = laravel::now().minus(30.days()).timestamp();
+    let expired = Media::query().filter(Media::trashed_at.lt(cutoff)).get().await?;
+
+    for media in expired {
+        media.remove_files().await;
+        media.delete().await?;
+    }
+
+    Ok(())
 }
 
 /// Queues a check of every watched website, but only when the internet is reachable.

@@ -59,6 +59,7 @@ async fn analyze(media: &Media) -> laravel::Result<()> {
         width: analysis.width,
         height: analysis.height,
         thumbnail_key: analysis.thumbnail_key,
+        preview_key: analysis.preview_key,
         vector_key: analysis.vector_key,
         tags: Json(tags),
         analysis: Analysis::Done,

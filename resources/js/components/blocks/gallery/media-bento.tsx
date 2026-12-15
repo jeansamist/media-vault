@@ -1,10 +1,12 @@
 import { Card } from '@/components/ui/card';
+import { MediaThumb } from '@/components/media-thumb';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { formatDuration } from '@/lib/format';
-import { KIND_ICONS, isPending, thumbnailUrl } from '@/lib/media';
+import { KIND_ICONS, isPending } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
 import { Link } from '@inertiajs/react';
-import { PlayIcon } from 'lucide-react';
+import { CheckIcon, PlayIcon, Trash2Icon } from 'lucide-react';
 
 /** Only items with a real thumbnail are worth a big tile. */
 const hasPicture = (media: Media) =>
@@ -25,7 +27,19 @@ const LAYOUTS: Record<number, string[]> = {
  * gallery-01: a large tile on the left, a wide one top right and two small ones
  * under it, each a real thumbnail with the title over a dark fade.
  */
-const MediaBento = ({ media, className }: { media: Media[]; className?: string }) => {
+const MediaBento = ({
+    media,
+    className,
+    selected = new Set(),
+    onToggle,
+    onTrash,
+}: {
+    media: Media[];
+    className?: string;
+    selected?: Set<number>;
+    onToggle?: (id: number, range: boolean) => void;
+    onTrash?: (id: number) => void;
+}) => {
     const picks = media.filter(hasPicture).slice(0, 4);
     if (!picks.length) return null;
     const layout = LAYOUTS[picks.length]!;
@@ -38,13 +52,35 @@ const MediaBento = ({ media, className }: { media: Media[]; className?: string }
             )}
         >
             {picks.map((item, index) => (
-                <BentoTile key={item.id} media={item} large={index === 0} className={layout[index]} />
+                <BentoTile
+                    key={item.id}
+                    media={item}
+                    large={index === 0}
+                    className={layout[index]}
+                    selected={selected.has(item.id)}
+                    onToggle={onToggle}
+                    onTrash={onTrash}
+                />
             ))}
         </div>
     );
 };
 
-const BentoTile = ({ media, large, className }: { media: Media; large: boolean; className?: string }) => {
+const BentoTile = ({
+    media,
+    large,
+    className,
+    selected,
+    onToggle,
+    onTrash,
+}: {
+    media: Media;
+    large: boolean;
+    className?: string;
+    selected: boolean;
+    onToggle?: (id: number, range: boolean) => void;
+    onTrash?: (id: number) => void;
+}) => {
     const Icon = KIND_ICONS[media.kind];
     const length = formatDuration(media.duration);
     const subtitle = [media.kind === 'video' ? 'Video' : 'Photo', length, media.tags[0] ? `#${media.tags[0]}` : null]
@@ -52,27 +88,51 @@ const BentoTile = ({ media, large, className }: { media: Media; large: boolean; 
         .join(' · ');
 
     return (
+        <ContextMenu>
+        <ContextMenuTrigger className="group relative block rounded-2xl">
         <Card
             className={cn(
                 'group relative gap-0 overflow-hidden rounded-2xl border-none p-0 ring-0',
                 'after:pointer-events-none after:absolute after:inset-0 after:bg-linear-to-b after:from-transparent after:from-60% after:to-gray-950',
                 large && 'after:from-40%',
+                selected && 'ring-2 ring-primary',
                 className,
             )}
         >
             <Link
                 href={`/media/${media.id}`}
                 prefetch
+                onClick={(event) => {
+                    if ((event.metaKey || event.ctrlKey || event.shiftKey) && onToggle) {
+                        event.preventDefault();
+                        onToggle(media.id, event.shiftKey);
+                    }
+                }}
                 className="absolute inset-0 z-10 rounded-2xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
                 aria-label={media.title}
             />
-            <img
-                src={thumbnailUrl(media)}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="size-full object-cover transition-transform duration-500 group-hover:scale-105 motion-reduce:transition-none"
+            <MediaThumb
+                media={media}
+                showDuration={false}
+                className="size-full transition-transform duration-500 group-hover:scale-105 motion-reduce:transition-none"
             />
+            {onToggle ? (
+                <button
+                    type="button"
+                    data-select-media={media.id}
+                    aria-label={`${selected ? 'Deselect' : 'Select'} ${media.title}`}
+                    aria-pressed={selected}
+                    onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onToggle(media.id, event.shiftKey);
+                    }}
+                    className={cn(
+                        'absolute top-3 left-3 z-20 flex size-8 items-center justify-center rounded-full border-2 shadow-md transition-opacity',
+                        selected ? 'border-primary bg-primary text-primary-foreground opacity-100' : 'border-white/90 bg-black/35 text-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+                    )}
+                ><CheckIcon className="size-4" /></button>
+            ) : null}
             {media.kind === 'video' ? (
                 <span className="absolute top-3 right-3 z-10 flex size-8 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition-opacity group-hover:opacity-100 sm:opacity-0">
                     <PlayIcon className="size-3.5 translate-x-px fill-current" />
@@ -88,6 +148,13 @@ const BentoTile = ({ media, large, className }: { media: Media; large: boolean; 
                 </span>
             </div>
         </Card>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+            <ContextMenuItem onClick={() => onToggle?.(media.id, false)}><CheckIcon /> {selected ? 'Deselect item' : 'Select item'}</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" onClick={() => onTrash?.(media.id)}><Trash2Icon /> Move to trash</ContextMenuItem>
+        </ContextMenuContent>
+        </ContextMenu>
     );
 };
 

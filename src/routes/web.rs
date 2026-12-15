@@ -3,8 +3,9 @@ use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    feed, folders, imports, instagram_imports, library, media, media_files, media_locations, media_streams,
-    media_thumbnails, media_views, passwords, probes, profiles, sessions, settings, setup, source_checks, sources,
+    feed, folders, imports, instagram_imports, library, media, media_files, media_locations, media_previews,
+    media_streams, media_thumbnails, media_views, passwords, probes, profiles, sessions, settings, setup,
+    source_checks, sources, trash, uploads,
 };
 use crate::http::middleware::ensure_unlocked;
 
@@ -21,6 +22,11 @@ pub fn routes(route: &mut Router) {
         .middleware(ensure_unlocked)
         .group(|route| {
             route.get("/", library::index);
+            route.get("/uploads", uploads::index);
+            route.get("/trash", trash::index);
+            route.post("/trash/bulk", trash::store);
+            route.post("/trash/{media}/restore", trash::restore);
+            route.delete("/trash/{media}", trash::destroy);
             route.delete("/session", sessions::destroy);
 
             route
@@ -33,6 +39,7 @@ pub fn routes(route: &mut Router) {
             route.get("/media/{media}/stream", media_streams::show);
             route.get("/media/{media}/file", media_files::show);
             route.get("/media/{media}/thumbnail", media_thumbnails::show);
+            route.get("/media/{media}/preview", media_previews::show);
             route.put("/media/{media}/location", media_locations::update);
             route.post("/media/{media}/views", media_views::store);
 

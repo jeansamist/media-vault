@@ -1,16 +1,25 @@
 import { MediaThumb } from '@/components/media-thumb';
 import { Badge } from '@/components/ui/badge';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
 import { formatBytes, percentOf } from '@/lib/format';
 import { KIND_ICONS, isPending } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
-import { Link } from '@inertiajs/react';
-import { CircleAlertIcon } from 'lucide-react';
+import { Link, router } from '@inertiajs/react';
+import { CheckIcon, CircleAlertIcon, ExternalLinkIcon, Trash2Icon } from 'lucide-react';
 
 /** One item in the library grid. Pending items show progress instead of linking. */
-const MediaCard = ({ media, className }: { media: Media; className?: string }) => {
+interface MediaCardProps {
+    media: Media;
+    className?: string;
+    selected?: boolean;
+    onToggle?: (id: number, range: boolean) => void;
+    onTrash?: (id: number) => void;
+}
+
+const MediaCard = ({ media, className, selected = false, onToggle, onTrash }: MediaCardProps) => {
     const Icon = KIND_ICONS[media.kind];
     const pending = isPending(media);
     const failed = media.status === 'failed';
@@ -56,12 +65,67 @@ const MediaCard = ({ media, className }: { media: Media; className?: string }) =
         className,
     );
 
-    return pending || failed ? (
+    const card = pending || failed ? (
         <div className={classes}>{body}</div>
     ) : (
-        <Link href={`/media/${media.id}`} className={classes} prefetch>
+        <Link
+            href={`/media/${media.id}`}
+            className={cn(classes, selected && 'bg-primary/10 ring-2 ring-primary')}
+            prefetch
+            onClick={(event) => {
+                if ((event.metaKey || event.ctrlKey || event.shiftKey) && onToggle) {
+                    event.preventDefault();
+                    onToggle(media.id, event.shiftKey);
+                }
+            }}
+        >
             {body}
         </Link>
+    );
+
+    return (
+        <ContextMenu>
+            <ContextMenuTrigger
+                className="group relative block rounded-3xl"
+            >
+                {card}
+                {onToggle ? (
+                    <button
+                        type="button"
+                        data-select-media={media.id}
+                        aria-label={`${selected ? 'Deselect' : 'Select'} ${media.title}`}
+                        aria-pressed={selected}
+                        onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            onToggle(media.id, event.shiftKey);
+                        }}
+                        className={cn(
+                            'absolute top-3 left-3 z-20 flex size-7 items-center justify-center rounded-full border-2 shadow-md transition-opacity',
+                            selected
+                                ? 'border-primary bg-primary text-primary-foreground opacity-100'
+                                : 'border-white/90 bg-black/35 text-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+                        )}
+                    >
+                        <CheckIcon className="size-4" />
+                    </button>
+                ) : null}
+            </ContextMenuTrigger>
+            <ContextMenuContent>
+                <ContextMenuItem onClick={() => onToggle?.(media.id, false)}>
+                    <CheckIcon /> {selected ? 'Deselect item' : 'Select item'}
+                </ContextMenuItem>
+                {!pending && !failed ? (
+                    <ContextMenuItem onClick={() => router.visit(`/media/${media.id}`)}>
+                        <ExternalLinkIcon /> Open item
+                    </ContextMenuItem>
+                ) : null}
+                <ContextMenuSeparator />
+                <ContextMenuItem variant="destructive" onClick={() => onTrash?.(media.id)}>
+                    <Trash2Icon /> Move to trash
+                </ContextMenuItem>
+            </ContextMenuContent>
+        </ContextMenu>
     );
 };
 

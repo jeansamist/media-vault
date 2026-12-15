@@ -1,10 +1,11 @@
 use laravel::db::Json;
-use laravel::http::UploadedFile;
+use laravel::http::{Json as HttpJson, Response, UploadedFile};
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::ValidRequest;
 
-use crate::jobs::AnalyzeMedia;
+use crate::jobs::ProcessUpload;
 use crate::models::{Folder, Media, MediaKind, MediaStatus, User, clean_tags};
 use crate::services::ingest::{self, mime_for_extension};
 use crate::services::recommender::Catalog;
@@ -34,8 +35,9 @@ pub struct MediaChanges {
 /// Encrypts an upload straight away. The plain copy only exists as the request's temporary file.
 pub async fn store(
     owner: laravel::auth::Authenticated<User>,
-    Valid(form): Valid<NewMedia>,
-) -> laravel::Result<Redirect> {
+    form: ValidRequest<NewMedia>,
+) -> laravel::Result<Response> {
+    let request = form.request();
     let file = &form.file;
     let client_name = file.client_name().to_owned();
     let extension = client_name
@@ -51,14 +53,6 @@ pub async fn store(
         .map(|(stem, _)| stem)
         .unwrap_or(&client_name)
         .to_owned();
-
-    let fingerprint = ingest::fingerprint(file.path()).await?;
-    if let Some(existing) = ingest::duplicate_of(&fingerprint).await? {
-        return Ok(Redirect::to(format!("/media/{}", existing.id)).with(
-            "status",
-            format!("This file is already in your vault as “{}”.", existing.title),
-        ));
-    }
 
     let media = create!(Media {
         folder_id: form.folder_id,
@@ -81,35 +75,23 @@ pub async fn store(
     })
     .await?;
 
-    let sealed = ingest::seal(&media, file.path(), &owner.public_key).await;
-    let (size, sealed_key) = match sealed {
-        Ok(sealed) => sealed,
-        Err(error) => {
-            media.remove_files().await;
-            media.delete().await?;
-            return Err(error);
-        }
-    };
     ingest::stage(file.path(), &media).await?;
-
-    let mut media = media;
-    update!(media {
-        status: MediaStatus::Ready,
-        size: size,
-        sealed_key: Some(sealed_key),
-        content_hash: Some(fingerprint),
-    })
+    ProcessUpload {
+        media,
+        public_key: owner.public_key.clone(),
+    }
+    .dispatch()
     .await?;
-    let title = media.title.clone();
-    AnalyzeMedia { media }.dispatch().await?;
 
-    Ok(Redirect::back().with(
-        "status",
-        format!("“{title}” is encrypted. Thumbnail and tags are on the way."),
-    ))
+    if request.header("x-vault-upload").is_some() {
+        return Ok(HttpJson(serde_json::json!({ "staged": true })).into_response());
+    }
+
+    Ok(Redirect::to("/uploads").into_response())
 }
 
 pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
+    laravel::abort_unless(!media.is_trashed(), 404)?;
     let secret = keyring::current(&session).or_abort(401)?;
     let related = Catalog::load(&secret).await?.related(media.id, 16);
 
@@ -127,6 +109,7 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
 
 pub async fn update(media: Media, Valid(form): Valid<MediaChanges>) -> laravel::Result<Redirect> {
     let mut media = media;
+    laravel::abort_unless(!media.is_trashed(), 404)?;
     update!(media {
         title: form.title.trim(),
         tags: Json(clean_tags(&form.tags)),
@@ -137,9 +120,12 @@ pub async fn update(media: Media, Valid(form): Valid<MediaChanges>) -> laravel::
 }
 
 pub async fn destroy(media: Media) -> laravel::Result<Redirect> {
-    media.remove_files().await;
-    let title = media.title.clone();
-    media.delete().await?;
+    let mut media = media;
+    laravel::abort_unless(!media.is_trashed(), 404)?;
+    update!(media {
+        trashed_at: Some(laravel::now())
+    })
+    .await?;
 
-    Ok(Redirect::to("/").with("status", format!("“{title}” was deleted for good.")))
+    Ok(Redirect::to("/trash").with("status", "Moved to trash. You can restore it for 30 days."))
 }

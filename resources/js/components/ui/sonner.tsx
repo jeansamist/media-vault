@@ -6,6 +6,14 @@ function Toaster(props: ToasterProps) {
     return (
         <Sonner
             className="toaster group"
+            position="top-right"
+            toastOptions={{
+                classNames: {
+                    toast: 'border-2 shadow-xl',
+                    title: 'font-semibold',
+                    description: 'text-sm',
+                },
+            }}
             icons={{
                 success: <CircleCheckIcon className="size-4" />,
                 info: <InfoIcon className="size-4" />,

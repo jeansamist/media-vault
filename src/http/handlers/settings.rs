@@ -5,7 +5,7 @@ use crate::models::Media;
 
 pub async fn edit() -> laravel::Result<Page> {
     let config = laravel::config().section::<Vault>().clone();
-    let everything = Media::query().get().await?;
+    let everything = Media::query().filter(Media::trashed_at.is_null()).get().await?;
 
     Ok(inertia::render(
         "Settings",

@@ -5,6 +5,7 @@ use crate::services::sealed_file;
 use crate::support::keyring;
 
 pub async fn show(session: Session, media: Media) -> laravel::Result<Response> {
+    laravel::abort_unless(!media.is_trashed(), 404)?;
     let sealed_key = media.thumbnail_key.as_deref().or_abort(404)?;
     let secret = keyring::current(&session).or_abort(401)?;
     let key = secret.open_file_key(sealed_key)?;

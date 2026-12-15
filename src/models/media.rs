@@ -76,6 +76,9 @@ pub struct Media {
     /// The thumbnail has its own key, so the analysis job can seal it without the password.
     #[serde(skip)]
     pub thumbnail_key: Option<String>,
+    /// The separately encrypted animated preview shown when hovering a video.
+    #[serde(skip)]
+    pub preview_key: Option<String>,
     /// The encrypted CLIP embedding used for visual similarity.
     #[serde(skip)]
     pub vector_key: Option<String>,
@@ -87,6 +90,8 @@ pub struct Media {
     pub progress_bytes: u64,
     pub progress_total: Option<u64>,
     pub error: Option<String>,
+    /// When this item entered the trash; files are permanently removed after 30 days.
+    pub trashed_at: Option<Timestamp>,
     /// Keyed digest of the original file, so the same file is never stored twice.
     #[serde(skip)]
     #[default]
@@ -108,6 +113,10 @@ impl Media {
         matches!(self.status, MediaStatus::Importing | MediaStatus::Processing)
     }
 
+    pub fn is_trashed(&self) -> bool {
+        self.trashed_at.is_some()
+    }
+
     /// The encrypted file.
     pub fn sealed_path(&self) -> PathBuf {
         storage().join(format!("{}.bin", self.id))
@@ -123,6 +132,11 @@ impl Media {
         storage().join(format!("{}.vec.bin", self.id))
     }
 
+    /// The encrypted animated video preview.
+    pub fn preview_path(&self) -> PathBuf {
+        storage().join(format!("{}.preview.bin", self.id))
+    }
+
     /// Where a plain file waits while it's encrypted. Deleted as soon as that's done.
     pub fn staging_path(&self) -> PathBuf {
         storage().join("staging").join(self.id.to_string())
@@ -134,6 +148,7 @@ impl Media {
             self.sealed_path(),
             self.thumbnail_path(),
             self.vector_path(),
+            self.preview_path(),
             self.staging_path(),
         ] {
             let _ = tokio::fs::remove_file(path).await;

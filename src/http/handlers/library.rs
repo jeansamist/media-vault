@@ -27,7 +27,10 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Page> {
     let q = filters.q.trim();
     let searching = filters.kind.is_some() || tag.is_some() || !q.is_empty();
 
-    let mut query = Media::query().order_by(Media::id.desc()).limit(300);
+    let mut query = Media::query()
+        .filter(Media::trashed_at.is_null())
+        .order_by(Media::id.desc())
+        .limit(300);
     if let Some(folder) = &folder {
         query = query.filter(Media::folder_id.eq(folder.id));
     }
@@ -42,7 +45,7 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Page> {
     }
     let media = query.get().await?;
 
-    let everything = Media::query().get().await?;
+    let everything = Media::query().filter(Media::trashed_at.is_null()).get().await?;
     let all_folders = Folder::query().order_by(Folder::name.asc()).get().await?;
 
     let mut folder_counts: HashMap<u64, u64> = HashMap::new();

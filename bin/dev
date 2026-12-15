@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 DOWNLOADER_DIR="${DOWNLOADER_DIR:-video-downloader}"
 
+# Pulled code may bring new migrations; apply them before anything queries the database.
+cargo run --quiet -- migrate
+if [ -f "$DOWNLOADER_DIR/Cargo.toml" ]; then
+  (cd "$DOWNLOADER_DIR" && cargo run --quiet -- migrate)
+fi
+
 if [ -f "$DOWNLOADER_DIR/package.json" ]; then
   exec npx concurrently --kill-others --names vault,downloader --prefix-colors cyan,magenta \
     "npm run dev" "npm --prefix \"$DOWNLOADER_DIR\" run dev"

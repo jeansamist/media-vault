@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use crate::models::Media;
 use crate::services::sealed_file;
 use crate::support::keyring;
+use crate::support::sealed_response::IMMUTABLE;
 
 pub async fn show(session: Session, media: Media) -> laravel::Result<Response> {
     laravel::abort_unless(!media.is_trashed(), 404)?;
@@ -14,5 +15,5 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Response> {
     Ok(bytes
         .into_response()
         .with_header("content-type", "image/webp")
-        .with_header("cache-control", "private, max-age=3600"))
+        .with_header("cache-control", IMMUTABLE))
 }

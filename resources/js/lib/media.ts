@@ -19,13 +19,20 @@ export const KIND_LABELS: Record<MediaKind, string> = {
 };
 
 export const streamUrl = (media: Pick<Media, 'id'>) => `/media/${media.id}/stream`;
-export const thumbnailUrl = (media: Pick<Media, 'id' | 'updated_at'>) =>
-    `/media/${media.id}/thumbnail?v=${encodeURIComponent(media.updated_at)}`;
-export const previewUrl = (media: Pick<Media, 'id' | 'updated_at'>) =>
-    `/media/${media.id}/preview?v=${encodeURIComponent(media.updated_at)}`;
-export const storyboardUrl = (media: Pick<Media, 'id' | 'updated_at'>) =>
-    `/media/${media.id}/storyboard.vtt?v=${encodeURIComponent(media.updated_at)}`;
+export const thumbnailUrl = (media: Pick<Media, 'id' | 'thumbnail_at'>) =>
+    `/media/${media.id}/thumbnail?v=${encodeURIComponent(media.thumbnail_at ?? '')}`;
+export const previewUrl = (media: Pick<Media, 'id' | 'elements_at'>) =>
+    `/media/${media.id}/preview?v=${encodeURIComponent(media.elements_at ?? '')}`;
+export const storyboardUrl = (media: Pick<Media, 'id' | 'elements_at'>) =>
+    `/media/${media.id}/storyboard.vtt?v=${encodeURIComponent(media.elements_at ?? '')}`;
 export const fileUrl = (media: Pick<Media, 'id'>) => `/media/${media.id}/file`;
+
+/** A thumbnail exists, so asking for one won't 404. */
+export const hasThumbnail = (media: Pick<Media, 'thumbnail_at'>) => Boolean(media.thumbnail_at);
+
+/** The hover preview and storyboard exist. */
+export const hasElements = (media: Pick<Media, 'kind' | 'elements_at'>) =>
+    media.kind === 'video' && Boolean(media.elements_at);
 
 /** Still being imported or encrypted: not playable yet. */
 export const isPending = (media: Media) => media.status === 'importing' || media.status === 'processing';

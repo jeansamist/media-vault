@@ -1,4 +1,5 @@
 import { AppShell } from '@/components/app-shell';
+import { AppLayout } from '@/layouts/app-layout';
 import { LiveBadge, PageHeader } from '@/components/blocks/page-header/page-header';
 import { StatCard } from '@/components/blocks/statistics/stat-card';
 import { InstagramForm } from '@/components/forms/instagram.form';
@@ -49,7 +50,7 @@ import {
     SparklesIcon,
     Trash2Icon,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 interface Props {
     sources: Source[];
@@ -272,6 +273,8 @@ export default function Index({ sources, instagram, folders }: Props) {
         </AppShell>
     );
 }
+
+Index.layout = AppLayout;
 
 const Rule = ({ children }: { children: React.ReactNode }) => (
     <li className="flex items-start gap-2">

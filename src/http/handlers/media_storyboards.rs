@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use crate::models::Media;
 use crate::services::sealed_file;
 use crate::support::keyring;
+use crate::support::sealed_response::IMMUTABLE;
 
 const COLUMNS: u64 = 5;
 const ROWS: u64 = 4;
@@ -16,6 +17,14 @@ pub async fn track(media: Media) -> laravel::Result<Response> {
     let total_ms = (duration * 1000.0).round() as u64;
     let interval = total_ms.div_ceil(frames);
     let mut vtt = String::from("WEBVTT\n\n");
+    let version: String = media
+        .elements_at
+        .as_ref()
+        .map(|at| at.to_string())
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
 
     for index in 0..frames {
         let start = index * interval;
@@ -26,7 +35,7 @@ pub async fn track(media: Media) -> laravel::Result<Response> {
         let x = (index % COLUMNS) * FRAME_WIDTH;
         let y = (index / COLUMNS) * FRAME_HEIGHT;
         vtt.push_str(&format!(
-            "{} --> {}\n/media/{}/storyboard#xywh={x},{y},{FRAME_WIDTH},{FRAME_HEIGHT}\n\n",
+            "{} --> {}\n/media/{}/storyboard?v={version}#xywh={x},{y},{FRAME_WIDTH},{FRAME_HEIGHT}\n\n",
             timestamp(start),
             timestamp(end),
             media.id,
@@ -48,7 +57,7 @@ pub async fn image(session: Session, media: Media) -> laravel::Result<Response> 
     Ok(bytes
         .into_response()
         .with_header("content-type", "image/jpeg")
-        .with_header("cache-control", "private, max-age=3600"))
+        .with_header("cache-control", IMMUTABLE))
 }
 
 fn timestamp(milliseconds: u64) -> String {

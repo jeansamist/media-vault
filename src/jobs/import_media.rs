@@ -17,7 +17,7 @@ pub struct ImportMedia {
     pub media: Media,
 }
 
-#[job(name = "media.import", timeout = 6.hours())]
+#[job(name = "media.import", queue = "imports", timeout = 6.hours())]
 impl ImportMedia {
     async fn handle(self) -> laravel::Result<()> {
         let media = self.media;
@@ -77,22 +77,10 @@ async fn import(media: &Media) -> laravel::Result<()> {
         status: MediaStatus::Processing,
         kind: kind,
         mime: mime,
-        progress_bytes: size,
+        progress_bytes: 0,
         progress_total: Some(size),
     })
     .await?;
-
-    let fingerprint = ingest::fingerprint(&staging).await?;
-    if let Some(existing) = ingest::duplicate_of(&fingerprint).await? {
-        let _ = tokio::fs::remove_file(&staging).await;
-        let _ = downloader::forget(remote_id).await;
-        update!(Media::query().filter(Media::id.eq(media.id)) {
-            status: MediaStatus::Failed,
-            error: Some(format!("Already in your vault as “{}”.", existing.title)),
-        })
-        .await?;
-        return Ok(());
-    }
 
     let mut current = Media::query()
         .filter(Media::id.eq(media.id))
@@ -110,13 +98,24 @@ async fn import(media: &Media) -> laravel::Result<()> {
         let _ = tokio::fs::remove_file(&staging).await;
         return Err(error);
     }
-    let (size, sealed_key) = sealed?;
+    let sealed = sealed?;
+    if let Some(existing) = ingest::duplicate_of(&sealed.fingerprint).await? {
+        let _ = tokio::fs::remove_file(&staging).await;
+        current.remove_files().await;
+        let _ = downloader::forget(remote_id).await;
+        update!(Media::query().filter(Media::id.eq(media.id)) {
+            status: MediaStatus::Failed,
+            error: Some(format!("Already in your vault as “{}”.", existing.title)),
+        })
+        .await?;
+        return Ok(());
+    }
 
     let rows = update!(Media::query().filter(Media::id.eq(media.id)) {
         status: MediaStatus::Ready,
-        size: size,
-        sealed_key: Some(sealed_key),
-        content_hash: Some(fingerprint),
+        size: sealed.size,
+        sealed_key: Some(sealed.sealed_key),
+        content_hash: Some(sealed.fingerprint),
         error: None::<String>,
     })
     .await?;
@@ -174,7 +173,7 @@ async fn follow(media_id: u64, remote_id: u64) -> laravel::Result<downloader::Re
 
 async fn fetch(remote_id: u64, destination: &std::path::Path) -> laravel::Result<u64> {
     let mut chunks = downloader::file(remote_id).await?.chunks();
-    let mut file = tokio::fs::File::create(destination).await?;
+    let mut file = tokio::io::BufWriter::with_capacity(4 << 20, tokio::fs::File::create(destination).await?);
     let mut size = 0u64;
 
     while let Some(chunk) = chunks.try_next().await? {

@@ -5,7 +5,7 @@ import { ValidationError } from '@/lib/form-errors';
  * the payload, rejects with a `ValidationError` on 422 so the form puts each
  * message on its field.
  */
-const postJson = async <T>(url: string, body: unknown): Promise<T> => {
+const postJson = async <T>(url: string, body: unknown, { signal }: { signal?: AbortSignal } = {}): Promise<T> => {
     const token = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
 
     let response: Response;
@@ -18,8 +18,10 @@ const postJson = async <T>(url: string, body: unknown): Promise<T> => {
                 'X-CSRF-TOKEN': token,
             },
             body: JSON.stringify(body),
+            signal,
         });
-    } catch {
+    } catch (error) {
+        if (signal?.aborted) throw error;
         throw new Error("We couldn't reach the server. Check your connection and try again.");
     }
 

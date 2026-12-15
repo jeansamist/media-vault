@@ -46,22 +46,19 @@ async fn sealed_files_decrypt_any_range_and_reject_tampering(app: Application) -
             .any(|window| window == &bytes[1000..1064])
     );
 
-    let mut reader = Reader::open(&sealed, &key).await?;
+    let reader = Reader::open(&sealed, &key).await?;
     assert_eq!(reader.len(), bytes.len() as u64);
-    assert_eq!(
-        reader.chunk(2).await?,
-        bytes[(CHUNK * 2) as usize..(CHUNK * 3) as usize]
-    );
-    assert_eq!(reader.chunk(3).await?, bytes[(CHUNK * 3) as usize..]);
+    assert_eq!(reader.chunk(2)?, bytes[(CHUNK * 2) as usize..(CHUNK * 3) as usize]);
+    assert_eq!(reader.chunk(3)?, bytes[(CHUNK * 3) as usize..]);
     assert_eq!(sealed_file::open_bytes(&sealed, &key).await?, bytes);
 
     let mut tampered = std::fs::read(&sealed)?;
     tampered[100] ^= 1;
     std::fs::write(&sealed, tampered)?;
-    assert!(Reader::open(&sealed, &key).await?.chunk(0).await.is_err());
+    assert!(Reader::open(&sealed, &key).await?.chunk(0).is_err());
 
     let wrong = crypto::new_file_key();
-    assert!(Reader::open(&sealed, &wrong).await?.chunk(1).await.is_err());
+    assert!(Reader::open(&sealed, &wrong).await?.chunk(1).is_err());
 
     std::fs::remove_dir_all(directory)?;
     let _ = app;

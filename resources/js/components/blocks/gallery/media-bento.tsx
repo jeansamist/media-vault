@@ -1,8 +1,14 @@
 import { Card } from '@/components/ui/card';
 import { MediaThumb } from '@/components/media-thumb';
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
+import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSeparator,
+    ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import { formatDuration } from '@/lib/format';
-import { KIND_ICONS, isPending } from '@/lib/media';
+import { KIND_ICONS, hasThumbnail, isPending } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
 import { Link } from '@inertiajs/react';
@@ -12,7 +18,7 @@ import { CheckIcon, PlayIcon, Trash2Icon } from 'lucide-react';
 const hasPicture = (media: Media) =>
     !isPending(media) &&
     media.status === 'ready' &&
-    media.analysis === 'done' &&
+    hasThumbnail(media) &&
     (media.kind === 'video' || media.kind === 'image');
 
 /** Where each tile sits, by how many there are (gallery-01 uses four). */
@@ -89,71 +95,85 @@ const BentoTile = ({
 
     return (
         <ContextMenu>
-        <ContextMenuTrigger className="group relative block rounded-2xl">
-        <Card
-            className={cn(
-                'group relative gap-0 overflow-hidden rounded-2xl border-none p-0 ring-0',
-                'after:pointer-events-none after:absolute after:inset-0 after:bg-linear-to-b after:from-transparent after:from-60% after:to-gray-950',
-                large && 'after:from-40%',
-                selected && 'ring-2 ring-primary',
-                className,
-            )}
-        >
-            <Link
-                href={`/media/${media.id}`}
-                prefetch
-                onClick={(event) => {
-                    if ((event.metaKey || event.ctrlKey || event.shiftKey) && onToggle) {
-                        event.preventDefault();
-                        onToggle(media.id, event.shiftKey);
-                    }
-                }}
-                className="absolute inset-0 z-10 rounded-2xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
-                aria-label={media.title}
-            />
-            <MediaThumb
-                media={media}
-                showDuration={false}
-                className="size-full transition-transform duration-500 group-hover:scale-105 motion-reduce:transition-none"
-            />
-            {onToggle ? (
-                <button
-                    type="button"
-                    data-select-media={media.id}
-                    aria-label={`${selected ? 'Deselect' : 'Select'} ${media.title}`}
-                    aria-pressed={selected}
-                    onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        onToggle(media.id, event.shiftKey);
-                    }}
+            <ContextMenuTrigger className="group relative block rounded-2xl">
+                <Card
                     className={cn(
-                        'absolute top-3 left-3 z-20 flex size-8 items-center justify-center rounded-full border-2 shadow-md transition-opacity',
-                        selected ? 'border-primary bg-primary text-primary-foreground opacity-100' : 'border-white/90 bg-black/35 text-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+                        'group relative gap-0 overflow-hidden rounded-2xl border-none p-0 ring-0',
+                        'after:pointer-events-none after:absolute after:inset-0 after:bg-linear-to-b after:from-transparent after:from-60% after:to-gray-950',
+                        large && 'after:from-40%',
+                        selected && 'ring-2 ring-primary',
+                        className,
                     )}
-                ><CheckIcon className="size-4" /></button>
-            ) : null}
-            {media.kind === 'video' ? (
-                <span className="absolute top-3 right-3 z-10 flex size-8 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition-opacity group-hover:opacity-100 sm:opacity-0">
-                    <PlayIcon className="size-3.5 translate-x-px fill-current" />
-                </span>
-            ) : null}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col gap-0.5 p-4 text-white">
-                <span className={cn('line-clamp-2 font-medium text-balance', large ? 'text-lg sm:text-xl' : 'text-sm')}>
-                    {media.title}
-                </span>
-                <span className="flex items-center gap-1.5 text-xs text-white/70">
-                    <Icon className="size-3.5" />
-                    {subtitle}
-                </span>
-            </div>
-        </Card>
-        </ContextMenuTrigger>
-        <ContextMenuContent>
-            <ContextMenuItem onClick={() => onToggle?.(media.id, false)}><CheckIcon /> {selected ? 'Deselect item' : 'Select item'}</ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" onClick={() => onTrash?.(media.id)}><Trash2Icon /> Move to trash</ContextMenuItem>
-        </ContextMenuContent>
+                >
+                    <Link
+                        href={`/media/${media.id}`}
+                        prefetch
+                        onClick={(event) => {
+                            if ((event.metaKey || event.ctrlKey || event.shiftKey) && onToggle) {
+                                event.preventDefault();
+                                onToggle(media.id, event.shiftKey);
+                            }
+                        }}
+                        className="absolute inset-0 z-10 rounded-2xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                        aria-label={media.title}
+                    />
+                    <MediaThumb
+                        media={media}
+                        showDuration={false}
+                        priority={large}
+                        className="size-full transition-transform duration-500 group-hover:scale-105 motion-reduce:transition-none"
+                    />
+                    {onToggle ? (
+                        <button
+                            type="button"
+                            data-select-media={media.id}
+                            aria-label={`${selected ? 'Deselect' : 'Select'} ${media.title}`}
+                            aria-pressed={selected}
+                            onClick={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onToggle(media.id, event.shiftKey);
+                            }}
+                            className={cn(
+                                'absolute top-3 left-3 z-20 flex size-8 items-center justify-center rounded-full border-2 shadow-md transition-opacity',
+                                selected
+                                    ? 'border-primary bg-primary text-primary-foreground opacity-100'
+                                    : 'border-white/90 bg-black/35 text-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+                            )}
+                        >
+                            <CheckIcon className="size-4" />
+                        </button>
+                    ) : null}
+                    {media.kind === 'video' ? (
+                        <span className="absolute top-3 right-3 z-10 flex size-8 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition-opacity group-hover:opacity-100 sm:opacity-0">
+                            <PlayIcon className="size-3.5 translate-x-px fill-current" />
+                        </span>
+                    ) : null}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col gap-0.5 p-4 text-white">
+                        <span
+                            className={cn(
+                                'line-clamp-2 font-medium text-balance',
+                                large ? 'text-lg sm:text-xl' : 'text-sm',
+                            )}
+                        >
+                            {media.title}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-xs text-white/70">
+                            <Icon className="size-3.5" />
+                            {subtitle}
+                        </span>
+                    </div>
+                </Card>
+            </ContextMenuTrigger>
+            <ContextMenuContent>
+                <ContextMenuItem onClick={() => onToggle?.(media.id, false)}>
+                    <CheckIcon /> {selected ? 'Deselect item' : 'Select item'}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem variant="destructive" onClick={() => onTrash?.(media.id)}>
+                    <Trash2Icon /> Move to trash
+                </ContextMenuItem>
+            </ContextMenuContent>
         </ContextMenu>
     );
 };

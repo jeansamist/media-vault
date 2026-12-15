@@ -11,7 +11,7 @@ pub struct ProcessUpload {
     pub public_key: String,
 }
 
-#[job(name = "media.upload", timeout = 30.minutes(), tries = 1)]
+#[job(name = "media.upload", queue = "uploads", timeout = 30.minutes(), tries = 1)]
 impl ProcessUpload {
     async fn handle(self) -> laravel::Result<()> {
         let media = self.media;
@@ -32,21 +32,20 @@ impl ProcessUpload {
 
 async fn process(media: &Media, public_key: &str) -> laravel::Result<()> {
     let staging = media.staging_path();
-    let fingerprint = ingest::fingerprint(&staging).await?;
-    if ingest::duplicate_of(&fingerprint).await?.is_some() {
+    let sealed = ingest::seal(media, &staging, public_key).await?;
+    if ingest::duplicate_of(&sealed.fingerprint).await?.is_some() {
         let _ = tokio::fs::remove_file(&staging).await;
         media.remove_files().await;
         media.clone().delete().await?;
         return Ok(());
     }
 
-    let (size, sealed_key) = ingest::seal(media, &staging, public_key).await?;
     let mut current = media.clone();
     update!(current {
         status: MediaStatus::Ready,
-        size,
-        sealed_key: Some(sealed_key),
-        content_hash: Some(fingerprint),
+        size: sealed.size,
+        sealed_key: Some(sealed.sealed_key),
+        content_hash: Some(sealed.fingerprint),
     })
     .await?;
     GenerateMediaElements { media: current }.dispatch().await?;

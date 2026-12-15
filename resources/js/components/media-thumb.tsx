@@ -1,5 +1,5 @@
 import { formatDuration } from '@/lib/format';
-import { KIND_ICONS, isPending, previewUrl, thumbnailUrl } from '@/lib/media';
+import { KIND_ICONS, hasElements, hasThumbnail, previewUrl, thumbnailUrl } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
 import { useEffect, useRef, useState } from 'react';
@@ -9,66 +9,106 @@ interface MediaThumbProps {
     className?: string;
     /** Show the length in a corner badge. */
     showDuration?: boolean;
+    /** Play the short looping preview on hover. Off where a list is just for picking. */
+    preview?: boolean;
+    /** The picture people see first: fetched eagerly, ahead of everything else. */
+    priority?: boolean;
 }
 
+/** How long the pointer rests before a hover preview is fetched, so sweeping across a grid fetches nothing. */
+const HOVER_INTENT_MS = 150;
+
+/** The `<img>` has already finished (from cache, or before React attached `onLoad`). */
+const settled = (image: HTMLImageElement | null) => Boolean(image?.complete && image.naturalWidth);
+
 /**
- * A decrypted thumbnail, served by the vault once analysis has cut one. Falls
- * back to the kind's icon when there is none (documents, or analysis pending).
+ * A decrypted thumbnail, once the vault has cut one. Shimmers until it arrives,
+ * then fades in; falls back to the kind's icon when there is none (documents,
+ * or analysis pending).
  */
-const MediaThumb = ({ media, className, showDuration = true }: MediaThumbProps) => {
-    const [failed, setFailed] = useState(false);
-    const [previewFailed, setPreviewFailed] = useState(false);
+const MediaThumb = ({ media, className, showDuration = true, preview = true, priority = false }: MediaThumbProps) => {
+    const src = hasThumbnail(media) ? thumbnailUrl(media) : null;
+    const [failed, setFailed] = useState<string | null>(null);
+    const [loaded, setLoaded] = useState<string | null>(null);
     const [previewing, setPreviewing] = useState(false);
-    const container = useRef<HTMLDivElement>(null);
+    const [previewReady, setPreviewReady] = useState(false);
+    const [previewFailed, setPreviewFailed] = useState(false);
+    const intent = useRef<number | null>(null);
     const Icon = KIND_ICONS[media.kind];
     const length = showDuration ? formatDuration(media.duration) : null;
-    const canShow = !isPending(media) && media.analysis === 'done' && !failed;
+    const showImage = src !== null && failed !== src;
+    const canPreview = preview && showImage && hasElements(media) && !previewFailed;
 
-    useEffect(() => {
-        const element = container.current;
-        if (!element || media.kind !== 'video' || !canShow || previewFailed) return;
-        const observer = new IntersectionObserver(([entry]) => {
-            if (!entry?.isIntersecting) return;
-            observer.disconnect();
-            const image = new Image();
-            image.onerror = () => setPreviewFailed(true);
-            image.src = previewUrl(media);
-        }, { rootMargin: '650px 0px' });
-        observer.observe(element);
-        return () => observer.disconnect();
-    }, [media.id, media.updated_at, media.kind, canShow, previewFailed]);
+    useEffect(
+        () => () => {
+            if (intent.current !== null) window.clearTimeout(intent.current);
+        },
+        [],
+    );
+
+    const startPreview = () => {
+        if (!canPreview || intent.current !== null) return;
+        intent.current = window.setTimeout(() => {
+            intent.current = null;
+            setPreviewing(true);
+        }, HOVER_INTENT_MS);
+    };
+
+    const stopPreview = () => {
+        if (intent.current !== null) window.clearTimeout(intent.current);
+        intent.current = null;
+        setPreviewing(false);
+        setPreviewReady(false);
+    };
 
     return (
         <div
-            ref={container}
             className={cn('relative overflow-hidden bg-muted', className)}
-            onMouseEnter={() => {
-                if (media.kind !== 'video' || !canShow || previewFailed) return;
-                setPreviewing(true);
-            }}
-            onMouseLeave={() => setPreviewing(false)}
+            onPointerEnter={startPreview}
+            onPointerLeave={stopPreview}
+            onFocus={startPreview}
+            onBlur={stopPreview}
         >
-            {canShow ? (
-                <img
-                    src={thumbnailUrl(media)}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    onError={() => setFailed(true)}
-                    className="size-full object-cover"
-                />
+            {showImage ? (
+                <>
+                    {loaded !== src ? (
+                        <div aria-hidden className="absolute inset-0 animate-pulse bg-muted-foreground/10" />
+                    ) : null}
+                    <img
+                        key={src}
+                        ref={(image) => {
+                            if (settled(image)) setLoaded(src);
+                        }}
+                        src={src}
+                        alt=""
+                        loading={priority ? 'eager' : 'lazy'}
+                        fetchPriority={priority ? 'high' : 'auto'}
+                        decoding="async"
+                        onLoad={() => setLoaded(src)}
+                        onError={() => setFailed(src)}
+                        className={cn(
+                            'size-full object-cover transition-opacity duration-300 motion-reduce:transition-none',
+                            loaded === src ? 'opacity-100' : 'opacity-0',
+                        )}
+                    />
+                </>
             ) : (
                 <div className="flex size-full items-center justify-center text-muted-foreground">
                     <Icon className="size-7" />
                 </div>
             )}
-            {media.kind === 'video' && canShow && previewing && !previewFailed ? (
+            {canPreview && previewing ? (
                 <img
                     src={previewUrl(media)}
                     alt=""
                     aria-hidden="true"
+                    decoding="async"
+                    onLoad={() => setPreviewReady(true)}
                     onError={() => setPreviewFailed(true)}
-                    className="absolute inset-0 size-full object-cover"
+                    className={cn(
+                        'absolute inset-0 size-full object-cover transition-opacity duration-200',
+                        previewReady ? 'opacity-100' : 'opacity-0',
+                    )}
                 />
             ) : null}
             {length ? (

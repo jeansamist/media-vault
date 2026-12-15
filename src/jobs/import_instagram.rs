@@ -17,7 +17,7 @@ pub struct ImportInstagram {
     pub import: InstagramImport,
 }
 
-#[job(name = "instagram.import", timeout = 3.hours(), tries = 1)]
+#[job(name = "instagram.import", queue = "imports", timeout = 3.hours(), tries = 1)]
 impl ImportInstagram {
     async fn handle(self) -> laravel::Result<()> {
         let import = self.import;

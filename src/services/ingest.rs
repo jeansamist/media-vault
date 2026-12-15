@@ -24,38 +24,59 @@ pub async fn private_dir(path: &Path) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Encrypts `plain` as `media`'s file under a fresh key, and returns its size and sealed key.
-pub async fn seal(media: &Media, plain: &Path, public_key: &str) -> laravel::Result<(u64, String)> {
+/// What sealing a plain file produced.
+pub struct Sealed {
+    pub size: u64,
+    pub sealed_key: String,
+    /// See [`fingerprint`].
+    pub fingerprint: String,
+}
+
+/// Encrypts `plain` as `media`'s file under a fresh key. The same pass fingerprints the file,
+/// and the media's progress shows how much is encrypted so far.
+pub async fn seal(media: &Media, plain: &Path, public_key: &str) -> laravel::Result<Sealed> {
+    use laravel::model::update;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     private_dir(&crate::models::storage()).await?;
 
     let key = crypto::new_file_key();
-    let size = sealed_file::seal(plain, &media.sealed_path(), &key).await?;
+    let total = tokio::fs::metadata(plain).await?.len();
+    let progress = Arc::new(AtomicU64::new(0));
+    let destination = media.sealed_path();
+    let sealing = sealed_file::seal_and_hash(plain, &destination, &key, fingerprint_hasher(), progress.clone());
+    tokio::pin!(sealing);
 
-    Ok((size, crypto::seal_file_key(public_key, &key)?))
+    let id = media.id;
+    let sealed = loop {
+        tokio::select! {
+            sealed = &mut sealing => break sealed?,
+            () = laravel::task::sleep(700.milliseconds()) => {
+                let done = progress.load(Ordering::Relaxed);
+                let _ = update!(Media::query().filter(Media::id.eq(id)) {
+                    progress_bytes: done,
+                    progress_total: Some(total),
+                })
+                .await;
+            }
+        }
+    };
+
+    Ok(Sealed {
+        size: sealed.size,
+        sealed_key: crypto::seal_file_key(public_key, &key)?,
+        fingerprint: sealed.digest,
+    })
 }
 
 /// A digest of the plain file, keyed with the app key: equal files match, but the digest alone
 /// can't be checked against a known file by someone holding only the database.
-pub async fn fingerprint(path: &Path) -> laravel::Result<String> {
+fn fingerprint_hasher() -> sha2::Sha256 {
     use sha2::{Digest, Sha256};
-    use std::io::Read;
 
     let key = laravel::config().app.key.clone().unwrap_or_default();
-    let path = path.to_owned();
-    laravel::task::spawn_blocking(move || -> laravel::Result<String> {
-        let mut hasher = Sha256::new_with_prefix(Sha256::digest(key.as_bytes()));
-        let mut file = std::fs::File::open(&path)?;
-        let mut buffer = vec![0; 1 << 20];
-        loop {
-            let read = file.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
-        Ok(format!("{:x}", hasher.finalize()))
-    })
-    .await?
+    Sha256::new_with_prefix(Sha256::digest(key.as_bytes()))
 }
 
 /// The media already holding this exact file, if any.
@@ -85,6 +106,50 @@ pub struct Analysis {
     pub tags: Vec<String>,
 }
 
+/// What the quick first pass learned: enough to show the media in the library.
+pub struct Cover {
+    pub duration: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub thumbnail_key: Option<String>,
+}
+
+/// Reads a file's size and length and seals a thumbnail: one probe and one seeked frame, so
+/// it takes about a second whatever the file's length.
+pub async fn cover(media: &Media, plain: &Path, public_key: &str) -> laravel::Result<Cover> {
+    let config = laravel::config().section::<Vault>().clone();
+    if !matches!(media.kind, MediaKind::Video | MediaKind::Image | MediaKind::Audio) {
+        return Ok(Cover {
+            duration: None,
+            width: None,
+            height: None,
+            thumbnail_key: None,
+        });
+    }
+    let info = match inspect(&config, plain).await {
+        Ok(info) => info,
+        Err(error) if media.kind == MediaKind::Video => return Err(error),
+        Err(_) => Info::default(),
+    };
+    let thumbnail_key = match create_thumbnail(&config, plain, media.kind, info.duration).await {
+        Some(bytes) => {
+            let key = crypto::new_file_key();
+            sealed_file::seal_bytes(&bytes, &media.thumbnail_path(), &key).await?;
+            Some(crypto::seal_file_key(public_key, &key)?)
+        }
+        None if media.kind == MediaKind::Video => {
+            return Err(laravel::Error::msg("Could not generate a video thumbnail."));
+        }
+        None => None,
+    };
+    Ok(Cover {
+        duration: info.duration,
+        width: info.width,
+        height: info.height,
+        thumbnail_key,
+    })
+}
+
 /// Generates any missing encrypted visual elements, then optionally asks the local model for tags.
 pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -> laravel::Result<Analysis> {
     let config = laravel::config().section::<Vault>().clone();
@@ -107,22 +172,29 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
     if media.kind == MediaKind::Video && media.thumbnail_key.is_none() && thumbnail.is_none() {
         return Err(laravel::Error::msg("Could not generate a video thumbnail."));
     }
-    let preview = match (media.kind, info.duration, media.preview_key.is_none()) {
-        (MediaKind::Video, Some(duration), true) if duration.is_finite() && duration > 0.0 => {
-            animated_preview(&config, plain, duration).await
-        }
-        _ => None,
+    let wants = |key: &Option<String>| media.kind == MediaKind::Video && key.is_none();
+    let duration = info.duration.filter(|duration| duration.is_finite() && *duration > 0.0);
+    let (preview, storyboard) = match duration {
+        Some(duration) => tokio::join!(
+            async {
+                match wants(&media.preview_key) {
+                    true => animated_preview(&config, plain, duration).await,
+                    false => None,
+                }
+            },
+            async {
+                match wants(&media.storyboard_key) {
+                    true => timeline_sprite(&config, plain, duration).await,
+                    false => None,
+                }
+            },
+        ),
+        None => (None, None),
     };
-    if media.kind == MediaKind::Video && media.preview_key.is_none() && preview.is_none() {
+    if wants(&media.preview_key) && preview.is_none() {
         return Err(laravel::Error::msg("Could not generate the hover preview."));
     }
-    let storyboard = match (media.kind, info.duration, media.storyboard_key.is_none()) {
-        (MediaKind::Video, Some(duration), true) if duration.is_finite() && duration > 0.0 => {
-            timeline_sprite(&config, plain, duration).await
-        }
-        _ => None,
-    };
-    if media.kind == MediaKind::Video && media.storyboard_key.is_none() && storyboard.is_none() {
+    if wants(&media.storyboard_key) && storyboard.is_none() {
         return Err(laravel::Error::msg("Could not generate timeline preview images."));
     }
     let audio_thumbnail = if media.kind == MediaKind::Audio && tag {
@@ -200,42 +272,48 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
     })
 }
 
-/// Creates a compact 5-by-4 JPEG sprite for seeking along a video's timeline.
+/// Creates a compact 5-by-4 JPEG sprite for seeking along a video's timeline. Each frame is
+/// its own input seeked to its moment, so ffmpeg jumps between keyframes instead of decoding
+/// the whole video.
 async fn timeline_sprite(config: &Vault, path: &Path, duration: f64) -> Option<Vec<u8>> {
     const FRAMES: usize = 20;
-    let path = path.to_string_lossy().into_owned();
-    let rate = FRAMES as f64 / duration;
-    let filter = format!(
-        "fps={rate:.8},scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=5x4"
-    );
-    let result = Process::new([
-        config.ffmpeg.clone(),
-        "-v".into(),
-        "error".into(),
-        "-i".into(),
-        path,
-        "-vf".into(),
-        filter,
-        "-frames:v".into(),
-        "1".into(),
-        "-f".into(),
-        "image2pipe".into(),
-        "-c:v".into(),
-        "mjpeg".into(),
-        "-q:v".into(),
-        "5".into(),
-        "pipe:1".into(),
-    ])
-    .timeout(5.minutes())
-    .run()
-    .await
-    .ok()?;
+    let moments = (0..FRAMES).map(|index| duration * (index as f64 + 0.5) / FRAMES as f64);
 
-    let bytes = result.output_bytes().to_vec();
-    (result.successful() && !bytes.is_empty()).then_some(bytes)
+    let mut graph = String::new();
+    for index in 0..FRAMES {
+        graph.push_str(&format!(
+            "[{index}:v]trim=end_frame=1,setpts=PTS-STARTPTS,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,setsar=1[f{index}];"
+        ));
+    }
+    for index in 0..FRAMES {
+        graph.push_str(&format!("[f{index}]"));
+    }
+    graph.push_str(&format!("concat=n={FRAMES}:v=1:a=0,tile=5x4[out]"));
+
+    let mut command = ffmpeg_with_inputs(config, path, moments.map(|moment| (moment, None)));
+    command.extend(
+        [
+            "-filter_complex",
+            &graph,
+            "-map",
+            "[out]",
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "5",
+            "pipe:1",
+        ]
+        .map(String::from),
+    );
+    run_for_bytes(command, 3.minutes()).await
 }
 
-/// Makes a small looping WebP from six short clips at random points in the source video.
+/// Makes a small looping WebP from six short clips at random points in the source video,
+/// seeking to each clip rather than decoding everything before it.
 async fn animated_preview(config: &Vault, path: &Path, duration: f64) -> Option<Vec<u8>> {
     const CLIPS: usize = 6;
     const CLIP_SECONDS: f64 = 1.2;
@@ -247,14 +325,10 @@ async fn animated_preview(config: &Vault, path: &Path, duration: f64) -> Option<
         .collect::<Vec<_>>();
     starts.sort_by(f64::total_cmp);
 
-    let mut graph = String::from("[0:v]split=6");
+    let mut graph = String::new();
     for index in 0..CLIPS {
-        graph.push_str(&format!("[v{index}]"));
-    }
-    graph.push(';');
-    for (index, start) in starts.iter().enumerate() {
         graph.push_str(&format!(
-            "[v{index}]trim=start={start:.3}:duration={CLIP_SECONDS},setpts=PTS-STARTPTS,fps=5,scale='min(480,iw)':-2:flags=fast_bilinear,setsar=1[o{index}];"
+            "[{index}:v]setpts=PTS-STARTPTS,fps=5,scale='min(480,iw)':-2:flags=fast_bilinear,setsar=1[o{index}];"
         ));
     }
     for index in 0..CLIPS {
@@ -262,35 +336,51 @@ async fn animated_preview(config: &Vault, path: &Path, duration: f64) -> Option<
     }
     graph.push_str(&format!("concat=n={CLIPS}:v=1:a=0[out]"));
 
-    let path = path.to_string_lossy().into_owned();
-    let result = Process::new([
-        config.ffmpeg.clone(),
-        "-v".into(),
-        "error".into(),
-        "-i".into(),
+    let mut command = ffmpeg_with_inputs(
+        config,
         path,
-        "-filter_complex".into(),
-        graph,
-        "-map".into(),
-        "[out]".into(),
-        "-an".into(),
-        "-loop".into(),
-        "0".into(),
-        "-c:v".into(),
-        "libwebp_anim".into(),
-        "-quality".into(),
-        "55".into(),
-        "-preset".into(),
-        "picture".into(),
-        "-f".into(),
-        "webp".into(),
-        "pipe:1".into(),
-    ])
-    .timeout(5.minutes())
-    .run()
-    .await
-    .ok()?;
+        starts.into_iter().map(|start| (start, Some(CLIP_SECONDS))),
+    );
+    command.extend(
+        [
+            "-filter_complex",
+            &graph,
+            "-map",
+            "[out]",
+            "-an",
+            "-loop",
+            "0",
+            "-c:v",
+            "libwebp_anim",
+            "-quality",
+            "55",
+            "-preset",
+            "picture",
+            "-f",
+            "webp",
+            "pipe:1",
+        ]
+        .map(String::from),
+    );
+    run_for_bytes(command, 3.minutes()).await
+}
 
+/// An ffmpeg command line that opens `path` once per `(seek, length)`, each input-seeked.
+fn ffmpeg_with_inputs(config: &Vault, path: &Path, inputs: impl Iterator<Item = (f64, Option<f64>)>) -> Vec<String> {
+    let path = path.to_string_lossy().into_owned();
+    let mut command = vec![config.ffmpeg.clone(), "-v".into(), "error".into()];
+    for (seek, length) in inputs {
+        command.extend(["-ss".into(), format!("{seek:.3}")]);
+        if let Some(length) = length {
+            command.extend(["-t".into(), format!("{length:.3}")]);
+        }
+        command.extend(["-an".into(), "-i".into(), path.clone()]);
+    }
+    command
+}
+
+async fn run_for_bytes(command: Vec<String>, timeout: laravel::time::Span) -> Option<Vec<u8>> {
+    let result = Process::new(command).timeout(timeout).run().await.ok()?;
     let bytes = result.output_bytes().to_vec();
     (result.successful() && !bytes.is_empty()).then_some(bytes)
 }
@@ -511,12 +601,6 @@ pub async fn add_file(file: NewFile<'_>, public_key: &str) -> laravel::Result<Op
     use crate::jobs::GenerateMediaElements;
     use crate::models::MediaStatus;
 
-    let fingerprint = fingerprint(file.path).await?;
-    if duplicate_of(&fingerprint).await?.is_some() {
-        let _ = tokio::fs::remove_file(file.path).await;
-        return Ok(None);
-    }
-
     let extension = file
         .file_name
         .rsplit_once('.')
@@ -545,7 +629,7 @@ pub async fn add_file(file: NewFile<'_>, public_key: &str) -> laravel::Result<Op
     })
     .await?;
 
-    let (size, sealed_key) = match seal(&media, file.path, public_key).await {
+    let sealed = match seal(&media, file.path, public_key).await {
         Ok(sealed) => sealed,
         Err(error) => {
             media.remove_files().await;
@@ -553,12 +637,18 @@ pub async fn add_file(file: NewFile<'_>, public_key: &str) -> laravel::Result<Op
             return Err(error);
         }
     };
+    if duplicate_of(&sealed.fingerprint).await?.is_some() {
+        let _ = tokio::fs::remove_file(file.path).await;
+        media.remove_files().await;
+        media.delete().await?;
+        return Ok(None);
+    }
     stage(file.path, &media).await?;
     update!(media {
         status: MediaStatus::Ready,
-        size: size,
-        sealed_key: Some(sealed_key),
-        content_hash: Some(fingerprint),
+        size: sealed.size,
+        sealed_key: Some(sealed.sealed_key),
+        content_hash: Some(sealed.fingerprint),
     })
     .await?;
 

@@ -24,6 +24,10 @@ export interface Media {
     progress_total: number | null;
     error: string | null;
     trashed_at: string | null;
+    /** When the thumbnail was cut; `null` until there is one. Versions its URL. */
+    thumbnail_at: string | null;
+    /** When the hover preview and storyboard were made; `null` until both exist. Versions their URLs. */
+    elements_at: string | null;
     created_at: string;
     updated_at: string;
 }

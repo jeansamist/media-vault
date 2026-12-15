@@ -9,6 +9,15 @@ use laravel::prelude::*;
 use crate::services::crypto::FileKey;
 use crate::services::sealed_file::Reader;
 
+/// For derived images whose URLs carry a version: they never change at a given URL.
+pub const IMMUTABLE: &str = "private, max-age=31536000, immutable";
+
+/// The most a single open-ended range request is answered with.
+const PLAYBACK_WINDOW: u64 = 16 * 1024 * 1024;
+/// Chunks decrypted in parallel per step, and how many may wait to be sent.
+const PARALLEL_CHUNKS: u64 = 4;
+const READ_AHEAD: usize = 8;
+
 pub async fn sealed_response(
     path: &Path,
     key: &FileKey,
@@ -16,7 +25,7 @@ pub async fn sealed_response(
     range: Option<&str>,
     disposition: Option<String>,
 ) -> laravel::Result<Response> {
-    let mut reader = Reader::open(path, key).await?;
+    let reader = Reader::open(path, key).await?;
     let len = reader.len();
 
     let Some((start, end, partial)) = byte_range(range, len) else {
@@ -27,33 +36,35 @@ pub async fn sealed_response(
         );
     };
 
+    // A player asking for "everything from here" gets a bounded slice and asks again as it
+    // plays. Open-ended responses would otherwise hold one of the browser's few connections
+    // per host until the end of the file, starving thumbnails and other requests.
+    let end = if open_ended(range) {
+        end.min(start + PLAYBACK_WINDOW - 1)
+    } else {
+        end
+    };
+
     let body = Streamed::channel(async move |sender| {
         if len == 0 {
             return Ok(());
         }
 
-        const RESPONSE_CHUNK: usize = 1024 * 1024;
-        let chunk_size = reader.chunk_size();
-        let mut index = start / chunk_size;
-        let mut output = Vec::with_capacity(RESPONSE_CHUNK);
-        while index * chunk_size <= end {
-            let chunk = reader.chunk(index).await?;
-            let offset = index * chunk_size;
-            let from = start.saturating_sub(offset) as usize;
-            let to = ((end - offset + 1) as usize).min(chunk.len());
+        // Decrypt off the async runtime, several chunks at a time across cores, staying a few
+        // chunks ahead of the network.
+        let (pieces, mut received) = tokio::sync::mpsc::channel::<Vec<u8>>(READ_AHEAD);
+        let producer = laravel::task::spawn_blocking(move || {
+            reader.for_each_piece(start, end, PARALLEL_CHUNKS, |piece| {
+                pieces
+                    .blocking_send(piece)
+                    .map_err(|_| laravel::Error::msg("The client went away."))
+            })
+        });
 
-            output.extend_from_slice(&chunk[from..to]);
-            if output.len() >= RESPONSE_CHUNK {
-                sender.send(std::mem::take(&mut output)).await?;
-                output = Vec::with_capacity(RESPONSE_CHUNK);
-            }
-            index += 1;
+        while let Some(piece) = received.recv().await {
+            sender.send(piece).await?;
         }
-        if !output.is_empty() {
-            sender.send(output).await?;
-        }
-
-        Ok(())
+        producer.await?
     })
     .content_type(mime.to_owned());
 
@@ -74,6 +85,12 @@ pub async fn sealed_response(
     }
 
     Ok(response)
+}
+
+fn open_ended(range: Option<&str>) -> bool {
+    range
+        .and_then(|header| header.trim().strip_prefix("bytes="))
+        .is_some_and(|spec| !spec.contains(',') && spec.trim().ends_with('-'))
 }
 
 /// Resolves a `Range` header against a file of `len` bytes into `(start, end, partial)`,

@@ -34,7 +34,7 @@ const NavSection = ({ label, items }: { label: string; items: NavItem[] }) => (
                             isActive={item.active}
                             tooltip={item.title}
                             onClick={item.onClick}
-                            render={item.href ? <Link href={item.href} /> : undefined}
+                            render={item.href ? <Link href={item.href} prefetch /> : undefined}
                         >
                             <item.icon />
                             <span>{item.title}</span>

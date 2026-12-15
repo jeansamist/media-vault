@@ -11,7 +11,7 @@ pub struct AnalyzeMedia {
     pub media: Media,
 }
 
-#[job(name = "media.analyze", timeout = 30.minutes(), tries = 3)]
+#[job(name = "media.analyze", queue = "analysis", timeout = 30.minutes(), tries = 3)]
 impl AnalyzeMedia {
     async fn handle(self) -> laravel::Result<()> {
         let media = self.media;
@@ -59,7 +59,19 @@ async fn analyze(media: &Media) -> laravel::Result<()> {
         current.tags.to_vec()
     };
 
+    let thumbnail_at = match analysis.thumbnail_key != current.thumbnail_key && analysis.thumbnail_key.is_some() {
+        true => Some(laravel::now().timestamp()),
+        false => current.thumbnail_at.clone(),
+    };
+    let elements_at = match analysis.preview_key != current.preview_key
+        || analysis.storyboard_key != current.storyboard_key
+    {
+        true if analysis.preview_key.is_some() && analysis.storyboard_key.is_some() => Some(laravel::now().timestamp()),
+        _ => current.elements_at.clone(),
+    };
     update!(current {
+        thumbnail_at: thumbnail_at,
+        elements_at: elements_at,
         duration: analysis.duration,
         width: analysis.width,
         height: analysis.height,

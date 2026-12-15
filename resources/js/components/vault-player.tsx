@@ -1,10 +1,10 @@
 import '@videojs/react/video/skin.css';
 
-import { recordView, storyboardUrl, streamUrl, thumbnailUrl } from '@/lib/media';
+import { hasElements, hasThumbnail, recordView, storyboardUrl, streamUrl, thumbnailUrl } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
 import { Video, VideoPlayer, VideoSkin, usePlayer } from '@videojs/react/video';
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
 interface VaultPlayerProps {
     media: Media;
@@ -25,24 +25,36 @@ const SKIN_THEME = {
  * The Video.js player, streaming the decrypted file from the vault. Range
  * requests let it seek without the browser downloading the whole video.
  */
-const VaultPlayer = ({ media, autoPlay, className }: VaultPlayerProps) => (
-    <VideoPlayer
-        key={media.id}
-        title={media.title}
-        poster={media.analysis === 'done' ? thumbnailUrl(media) : undefined}
-    >
-        <VideoSkin
-            className={cn('w-full overflow-hidden bg-black', className)}
-            style={SKIN_THEME}
-            renderThumbnail={<img alt="" loading="lazy" fetchPriority="low" />}
-        >
-            <Video src={streamUrl(media)} playsInline preload="metadata" autoPlay={autoPlay}>
-                <track kind="metadata" label="thumbnails" src={storyboardUrl(media)} default />
-            </Video>
-        </VideoSkin>
-        <WatchReporter media={media} />
-    </VideoPlayer>
-);
+const VaultPlayer = (props: VaultPlayerProps) => <Player key={props.media.id} {...props} />;
+
+const Player = ({ media, autoPlay, className }: VaultPlayerProps) => {
+    // The storyboard only matters once there is a timeline to scrub; adding it
+    // after `canplay` keeps it from competing with the first bytes of video.
+    const [playable, setPlayable] = useState(false);
+
+    return (
+        <VideoPlayer title={media.title} poster={hasThumbnail(media) ? thumbnailUrl(media) : undefined}>
+            <VideoSkin
+                className={cn('w-full overflow-hidden bg-black', className)}
+                style={SKIN_THEME}
+                renderThumbnail={<img alt="" loading="lazy" fetchPriority="low" />}
+            >
+                <Video
+                    src={streamUrl(media)}
+                    playsInline
+                    preload="metadata"
+                    autoPlay={autoPlay}
+                    onCanPlay={() => setPlayable(true)}
+                >
+                    {playable && hasElements(media) ? (
+                        <track kind="metadata" label="thumbnails" src={storyboardUrl(media)} default />
+                    ) : null}
+                </Video>
+            </VideoSkin>
+            <WatchReporter media={media} />
+        </VideoPlayer>
+    );
+};
 
 /**
  * Counts the seconds actually played (not seeked over) and reports them when

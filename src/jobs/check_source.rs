@@ -20,7 +20,7 @@ pub struct CheckSource {
     pub source: Source,
 }
 
-#[job(name = "sources.check", timeout = 2.hours(), tries = 1)]
+#[job(name = "sources.check", queue = "imports", timeout = 2.hours(), tries = 1)]
 impl CheckSource {
     async fn handle(self) -> laravel::Result<()> {
         let source = self.source;

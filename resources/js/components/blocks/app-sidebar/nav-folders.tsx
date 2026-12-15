@@ -36,7 +36,10 @@ const NavFolders = ({ folders, current }: { folders: Folder[]; current: number |
                             defaultOpen={active || contains(folders, folder.id, current)}
                             render={<SidebarMenuItem />}
                         >
-                            <SidebarMenuButton isActive={active} render={<Link href={`/?folder=${folder.id}`} />}>
+                            <SidebarMenuButton
+                                isActive={active}
+                                render={<Link href={`/?folder=${folder.id}`} prefetch />}
+                            >
                                 <Icon />
                                 <span>{folder.name}</span>
                             </SidebarMenuButton>
@@ -77,7 +80,7 @@ const SubFolders = ({ folders, parent, current }: { folders: Folder[]; parent: n
                     <SidebarMenuSubItem key={folder.id}>
                         <SidebarMenuSubButton
                             isActive={current === folder.id}
-                            render={<Link href={`/?folder=${folder.id}`} />}
+                            render={<Link href={`/?folder=${folder.id}`} prefetch />}
                         >
                             <Icon />
                             <span>{folder.name}</span>

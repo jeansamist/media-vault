@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::json;
@@ -60,22 +61,39 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Page> {
         media.pop();
     }
 
-    let everything = Media::query().filter(Media::trashed_at.is_null()).get().await?;
+    // Counted by the database, so the page never loads the whole library...
     let all_folders = Folder::query().order_by(Folder::name.asc()).get().await?;
-
+    let (total, used): (i64, i64) = {
+        let row =
+            db::query!("SELECT COUNT(*) AS total, COALESCE(SUM(size), 0) AS used FROM media WHERE trashed_at IS NULL")
+                .select_one()
+                .await?;
+        match row {
+            Some(row) => (row.try_get("total")?, row.try_get("used")?),
+            None => (0, 0),
+        }
+    };
     let mut folder_counts: HashMap<u64, u64> = HashMap::new();
-    let mut tag_counts: HashMap<&str, u64> = HashMap::new();
-    for item in &everything {
-        if let Some(id) = item.folder_id {
-            *folder_counts.entry(id).or_default() += 1;
-        }
-        for tag in item.tags.iter() {
-            *tag_counts.entry(tag.as_str()).or_default() += 1;
-        }
+    for row in db::query!(
+        "SELECT folder_id, COUNT(*) AS count FROM media WHERE trashed_at IS NULL AND folder_id IS NOT NULL GROUP BY folder_id"
+    )
+    .select()
+    .await?
+    {
+        let (id, count): (i64, i64) = (row.try_get("folder_id")?, row.try_get("count")?);
+        folder_counts.insert(id as u64, count as u64);
     }
-    let mut tags: Vec<(&str, u64)> = tag_counts.into_iter().collect();
-    tags.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    tags.truncate(30);
+    let mut tags: Vec<(String, u64)> = Vec::new();
+    for row in db::query!(
+        "SELECT tag.value AS name, COUNT(*) AS count FROM media, json_each(media.tags) AS tag
+         WHERE media.trashed_at IS NULL GROUP BY tag.value ORDER BY count DESC, name ASC LIMIT 30"
+    )
+    .select()
+    .await?
+    {
+        let (name, count): (String, i64) = (row.try_get("name")?, row.try_get("count")?);
+        tags.push((name, count as u64));
+    }
 
     let parent = folder.as_ref().map(|folder| folder.id);
     let subfolders: Vec<serde_json::Value> = all_folders
@@ -108,8 +126,8 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Page> {
             folders => all_folders,
             tags => tags.into_iter().map(|(name, count)| json!({ "name": name, "count": count })).collect::<Vec<_>>(),
             filters => json!({ "folder": filters.folder, "kind": filters.kind, "tag": tag, "q": q }),
-            total => everything.len(),
-            used => everything.iter().map(|item| item.size).sum::<u64>(),
+            total => total,
+            used => used,
         },
     ))
 }

@@ -99,6 +99,12 @@ pub struct Media {
     #[serde(skip)]
     #[default]
     pub content_hash: Option<String>,
+    /// When the thumbnail was made; versions its URL so browsers can cache it forever.
+    #[default]
+    pub thumbnail_at: Option<Timestamp>,
+    /// When the hover preview and timeline sprite were made.
+    #[default]
+    pub elements_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

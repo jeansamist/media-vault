@@ -1,4 +1,5 @@
 import { AppShell } from '@/components/app-shell';
+import { AppLayout } from '@/layouts/app-layout';
 import { PageHeader } from '@/components/blocks/page-header/page-header';
 import { StatCard } from '@/components/blocks/statistics/stat-card';
 import { PasswordForm } from '@/components/forms/password.form';
@@ -135,3 +136,5 @@ export default function Settings({ downloader_url, tagging_enabled, stats }: Pro
         </AppShell>
     );
 }
+
+Settings.layout = AppLayout;

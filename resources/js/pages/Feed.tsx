@@ -1,11 +1,12 @@
 import { AppShell } from '@/components/app-shell';
+import { AppLayout } from '@/layouts/app-layout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { getJson } from '@/lib/json';
-import { recordView, streamUrl, thumbnailUrl } from '@/lib/media';
+import { hasThumbnail, recordView, streamUrl, thumbnailUrl } from '@/lib/media';
 import type { Folder, Media } from '@/types/vault';
 import { Link, router } from '@inertiajs/react';
 import {
@@ -33,6 +34,8 @@ interface Props {
 const PREFETCH_AT = 3;
 /** Leaving sooner than this counts as a skip, which the recommender reads as "less of this". */
 const SKIP_UNDER = 1.5;
+/** Items further than this from the one on screen render as empty slides. */
+const MOUNTED_WITHIN = 3;
 
 export default function Feed({ items: initial, kind, folders = [] }: Props) {
     const [items, setItems] = useState(initial);
@@ -148,8 +151,7 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                             media={item}
                             folder={folders.find((folder) => folder.id === item.folder_id)}
                             index={index}
-                            active={index === active}
-                            near={Math.abs(index - active) <= 1}
+                            distance={index - active}
                             muted={muted}
                             onToggleMute={() => setMuted((value) => !value)}
                         />
@@ -184,18 +186,35 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
     );
 }
 
+Feed.layout = AppLayout;
+
 interface FeedItemProps {
     media: Media;
     folder: Folder | undefined;
     index: number;
-    active: boolean;
-    /** Neighbours load early so scrolling feels instant. */
-    near: boolean;
+    /** How many slides away from the one on screen: 0 is playing, 1 is next, -1 the one before. */
+    distance: number;
     muted: boolean;
     onToggleMute: () => void;
 }
 
-const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: FeedItemProps) => {
+/** Keeps the slide's place in the scroller, so snapping and the observer still work without its content. */
+const FeedItem = (props: FeedItemProps) =>
+    Math.abs(props.distance) <= MOUNTED_WITHIN ? (
+        <FeedSlide {...props} />
+    ) : (
+        <section
+            data-index={props.index}
+            aria-label={props.media.title}
+            className="h-full w-full snap-start snap-always"
+        />
+    );
+
+const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: FeedItemProps) => {
+    const active = distance === 0;
+    /** Neighbours load early so scrolling feels instant. */
+    const near = Math.abs(distance) <= 1;
+    const poster = hasThumbnail(media) ? thumbnailUrl(media) : undefined;
     const video = useRef<HTMLVideoElement>(null);
     const [paused, setPaused] = useState(false);
     const shownAt = useRef<number | null>(null);
@@ -212,6 +231,24 @@ const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: F
             element.currentTime = 0;
         }
     }, [active]);
+
+    // Out of reach: drop the source and stop any download still in flight.
+    useEffect(() => {
+        const element = video.current;
+        // React has already dropped the attribute; `currentSrc` says a resource is still attached.
+        if (!element || near || !element.currentSrc) return;
+        element.removeAttribute('src');
+        element.load();
+    }, [near]);
+
+    useEffect(() => {
+        const element = video.current;
+        return () => {
+            if (!element?.currentSrc) return;
+            element.removeAttribute('src');
+            element.load();
+        };
+    }, []);
 
     // ...and tell the recommender how long it held attention.
     useEffect(() => {
@@ -247,11 +284,13 @@ const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: F
             data-index={index}
             className="relative flex h-full w-full snap-start snap-always items-center justify-center overflow-hidden"
         >
-            {media.analysis === 'done' ? (
+            {near && poster ? (
                 <img
-                    src={thumbnailUrl(media)}
+                    src={poster}
                     alt=""
                     aria-hidden
+                    loading="lazy"
+                    decoding="async"
                     className="absolute inset-0 size-full scale-110 object-cover opacity-60 blur-2xl"
                 />
             ) : null}
@@ -259,12 +298,13 @@ const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: F
             {media.kind === 'video' ? (
                 <video
                     ref={video}
-                    src={active ? streamUrl(media) : undefined}
-                    poster={media.analysis === 'done' ? thumbnailUrl(media) : undefined}
+                    src={near ? streamUrl(media) : undefined}
+                    poster={near ? poster : undefined}
                     muted={muted}
                     loop
                     playsInline
-                    preload={active ? 'metadata' : 'none'}
+                    // The next one buffers ahead so it starts the moment it snaps in.
+                    preload={active || distance === 1 ? 'auto' : near ? 'metadata' : 'none'}
                     onClick={togglePlay}
                     className="relative z-10 max-h-full max-w-full cursor-pointer object-contain"
                 />
@@ -272,6 +312,8 @@ const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: F
                 <img
                     src={streamUrl(media)}
                     alt={media.title}
+                    decoding="async"
+                    fetchPriority={active ? 'high' : 'low'}
                     className="relative z-10 max-h-full max-w-full object-contain"
                 />
             ) : null}
@@ -319,7 +361,7 @@ const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: F
                         size="icon"
                         className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
                         aria-label="Open details"
-                        render={<Link href={`/media/${media.id}`} />}
+                        render={<Link href={`/media/${media.id}`} prefetch />}
                         nativeButton={false}
                     >
                         <ArrowUpRightIcon />
@@ -331,7 +373,7 @@ const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: F
                 <Badge
                     variant="secondary"
                     className="absolute top-4 left-4 z-30 h-7 gap-1.5 bg-black/40 px-2.5 text-white backdrop-blur hover:bg-black/60"
-                    render={<Link href={`/?folder=${folder.id}`} />}
+                    render={<Link href={`/?folder=${folder.id}`} prefetch />}
                 >
                     <FolderIcon /> {folder.name}
                 </Badge>

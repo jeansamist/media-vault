@@ -1,6 +1,12 @@
 import { MediaThumb } from '@/components/media-thumb';
 import { Badge } from '@/components/ui/badge';
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
+import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSeparator,
+    ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
 import { formatBytes, percentOf } from '@/lib/format';
@@ -9,6 +15,7 @@ import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
 import { Link, router } from '@inertiajs/react';
 import { CheckIcon, CircleAlertIcon, ExternalLinkIcon, Trash2Icon } from 'lucide-react';
+import { memo } from 'react';
 
 /** One item in the library grid. Pending items show progress instead of linking. */
 interface MediaCardProps {
@@ -19,7 +26,11 @@ interface MediaCardProps {
     onTrash?: (id: number) => void;
 }
 
-const MediaCard = ({ media, className, selected = false, onToggle, onTrash }: MediaCardProps) => {
+/**
+ * Memoised: give it stable `onToggle`/`onTrash` callbacks and selecting one card
+ * re-renders only that card, not the whole grid.
+ */
+const MediaCard = memo(function MediaCard({ media, className, selected = false, onToggle, onTrash }: MediaCardProps) {
     const Icon = KIND_ICONS[media.kind];
     const pending = isPending(media);
     const failed = media.status === 'failed';
@@ -65,29 +76,28 @@ const MediaCard = ({ media, className, selected = false, onToggle, onTrash }: Me
         className,
     );
 
-    const card = pending || failed ? (
-        <div className={classes}>{body}</div>
-    ) : (
-        <Link
-            href={`/media/${media.id}`}
-            className={cn(classes, selected && 'bg-primary/10 ring-2 ring-primary')}
-            prefetch
-            onClick={(event) => {
-                if ((event.metaKey || event.ctrlKey || event.shiftKey) && onToggle) {
-                    event.preventDefault();
-                    onToggle(media.id, event.shiftKey);
-                }
-            }}
-        >
-            {body}
-        </Link>
-    );
+    const card =
+        pending || failed ? (
+            <div className={classes}>{body}</div>
+        ) : (
+            <Link
+                href={`/media/${media.id}`}
+                className={cn(classes, selected && 'bg-primary/10 ring-2 ring-primary')}
+                prefetch
+                onClick={(event) => {
+                    if ((event.metaKey || event.ctrlKey || event.shiftKey) && onToggle) {
+                        event.preventDefault();
+                        onToggle(media.id, event.shiftKey);
+                    }
+                }}
+            >
+                {body}
+            </Link>
+        );
 
     return (
         <ContextMenu>
-            <ContextMenuTrigger
-                className="group relative block rounded-3xl"
-            >
+            <ContextMenuTrigger className="group relative block rounded-3xl [contain-intrinsic-size:auto_16rem] [content-visibility:auto]">
                 {card}
                 {onToggle ? (
                     <button
@@ -127,22 +137,25 @@ const MediaCard = ({ media, className, selected = false, onToggle, onTrash }: Me
             </ContextMenuContent>
         </ContextMenu>
     );
-};
+});
 
 const Pending = ({ media }: { media: Media }) => {
     const importing = media.status === 'importing';
-    const percent = importing ? percentOf(media.progress_bytes, media.progress_total) : null;
+    const percent = percentOf(media.progress_bytes, media.progress_total);
+    const label = importing
+        ? media.progress_bytes
+            ? `Downloading · ${formatBytes(media.progress_bytes)}${media.progress_total ? ` of ${formatBytes(media.progress_total)}` : ''}`
+            : 'Waiting for the downloader…'
+        : percent !== null && media.progress_bytes
+          ? `Encrypting ${Math.round(percent)}%`
+          : 'Encrypting…';
 
     return (
         <div className="flex flex-col gap-1.5">
             <Progress value={percent} />
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
                 <Spinner className="size-3" />
-                {importing
-                    ? media.progress_bytes
-                        ? `Downloading · ${formatBytes(media.progress_bytes)}${media.progress_total ? ` of ${formatBytes(media.progress_total)}` : ''}`
-                        : 'Waiting for the downloader…'
-                    : 'Encrypting…'}
+                {label}
             </span>
         </div>
     );

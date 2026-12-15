@@ -46,7 +46,7 @@ import {
     SparklesIcon,
     Trash2Icon,
 } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 interface Props {
     media: Media;
@@ -359,11 +359,12 @@ const ImageViewer = ({ media, previous, next }: { media: Media; previous: number
     return (
         // A fixed stage, so stepping between tall and wide photos doesn't resize the page.
         <div className="group relative flex h-[min(78svh,52rem)] items-center justify-center overflow-hidden rounded-2xl bg-black">
+            {/* The same element for every photo, decoded at once (it was preloaded), so a step
+                swaps the picture instead of blanking it. */}
             <img
-                key={media.id}
                 src={streamUrl(media)}
                 alt={media.title}
-                decoding="async"
+                decoding="sync"
                 fetchPriority="high"
                 className="size-full object-contain"
             />
@@ -511,8 +512,9 @@ const SwipeStage = ({
         return () => observer.disconnect();
     }, []);
 
-    // The new item is now the middle one: put everything back in place, without sliding.
-    useEffect(() => {
+    // The new item is now the middle one: put everything back in place, without sliding, and
+    // before the browser paints, or the new item would flash one step off for a frame.
+    useLayoutEffect(() => {
         setAnimating(false);
         setOffset(0);
     }, [media.id]);
@@ -573,7 +575,7 @@ const SwipeStage = ({
                     style={{ transform: `translateX(${-(position + offset) * PARALLAX}px)` }}
                 >
                     {item.kind === 'image' ? (
-                        <img src={streamUrl(item)} alt="" decoding="async" className="size-full object-contain" />
+                        <img src={streamUrl(item)} alt="" decoding="sync" className="size-full object-contain" />
                     ) : (
                         <MediaThumb
                             media={item}

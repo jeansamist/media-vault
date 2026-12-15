@@ -102,10 +102,7 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
         None => Vec::new(),
     };
     let folders = Folder::query().order_by(Folder::name.asc()).get().await?;
-    let (previous, next) = match media.kind {
-        MediaKind::Image => (neighbour(&media, true).await?, neighbour(&media, false).await?),
-        _ => (None, None),
-    };
+    let (previous, next) = (neighbour(&media, true).await?, neighbour(&media, false).await?);
 
     // Stepping through photos asks for just the photo; the suggestions stay as they were.
     let id = media.id;
@@ -117,12 +114,12 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
     ))
 }
 
-/// The photo before (newer) or after (older) this one in library order: within its folder, or
-/// across the library when it has none.
-async fn neighbour(media: &Media, newer: bool) -> laravel::Result<Option<u64>> {
+/// The item of the same kind before (newer) or after (older) this one in library order: within
+/// its folder, or across the library when it has none.
+async fn neighbour(media: &Media, newer: bool) -> laravel::Result<Option<Media>> {
     let mut query = Media::query()
         .filter(Media::trashed_at.is_null())
-        .filter(Media::kind.eq(MediaKind::Image))
+        .filter(Media::kind.eq(media.kind))
         .filter(Media::status.eq(MediaStatus::Ready));
     if let Some(folder) = media.folder_id {
         query = query.filter(Media::folder_id.eq(folder));
@@ -143,7 +140,7 @@ async fn neighbour(media: &Media, newer: bool) -> laravel::Result<Option<u64>> {
                 .await?
         }
     };
-    Ok(found.map(|item| item.id))
+    Ok(found)
 }
 
 pub async fn update(media: Media, Valid(form): Valid<MediaChanges>) -> laravel::Result<Redirect> {

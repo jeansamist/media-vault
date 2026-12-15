@@ -46,7 +46,7 @@ import {
     SparklesIcon,
     Trash2Icon,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 interface Props {
     media: Media;
@@ -54,8 +54,8 @@ interface Props {
     trail: Folder[];
     folders: Folder[];
     /** The newer and older photo around this one, for the arrows. */
-    previous?: number | null;
-    next?: number | null;
+    previous?: Media | null;
+    next?: Media | null;
 }
 
 export default function Show({ media, related, trail, folders, previous = null, next = null }: Props) {
@@ -155,7 +155,10 @@ export default function Show({ media, related, trail, folders, previous = null, 
             />
 
             <div className="flex min-w-0 flex-col gap-4">
-                <Viewer media={media} previous={previous} next={next} />
+                <SwipeArea previous={previous?.id ?? null} next={next?.id ?? null}>
+                    <Viewer media={media} previous={previous?.id ?? null} next={next?.id ?? null} />
+                </SwipeArea>
+                {previous || next ? <Neighbours previous={previous} next={next} /> : null}
 
                 <div className="flex flex-wrap items-center gap-1.5">
                     {media.tags.map((tag) => (
@@ -356,6 +359,92 @@ const STEP: { only: string[]; preserveScroll: boolean; preserveState: boolean } 
     only: ['media', 'previous', 'next', 'trail'],
     preserveScroll: true,
     preserveState: true,
+};
+
+const go = (id: number | null) => {
+    if (id !== null) router.visit(`/media/${id}`, STEP);
+};
+
+/**
+ * Swipe left for the next item and right for the previous one: by touch, or with a
+ * horizontal two-finger swipe on a trackpad.
+ */
+const SwipeArea = ({
+    previous,
+    next,
+    children,
+}: {
+    previous: number | null;
+    next: number | null;
+    children: ReactNode;
+}) => {
+    const start = useRef<{ x: number; y: number } | null>(null);
+    const wheel = useRef({ total: 0, last: 0, fired: false });
+
+    return (
+        <div
+            className="touch-pan-y"
+            onPointerDown={(event) => {
+                if (event.pointerType !== 'mouse') start.current = { x: event.clientX, y: event.clientY };
+            }}
+            onPointerUp={(event) => {
+                const from = start.current;
+                start.current = null;
+                if (!from) return;
+                const dx = event.clientX - from.x;
+                const dy = event.clientY - from.y;
+                if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+                go(dx < 0 ? next : previous);
+            }}
+            onPointerCancel={() => (start.current = null)}
+            onWheel={(event) => {
+                if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+                const state = wheel.current;
+                const now = event.timeStamp;
+                // One gesture is a burst of wheel events; act once per burst.
+                if (now - state.last > 300) {
+                    state.total = 0;
+                    state.fired = false;
+                }
+                state.last = now;
+                state.total += event.deltaX;
+                if (state.fired || Math.abs(state.total) < 120) return;
+                state.fired = true;
+                go(state.total > 0 ? next : previous);
+            }}
+        >
+            {children}
+        </div>
+    );
+};
+
+/** What comes before and after, as small cards under the viewer. */
+const Neighbours = ({ previous, next }: { previous?: Media | null; next?: Media | null }) => (
+    <div className="grid grid-cols-2 gap-3">
+        {previous ? <NeighbourCard media={previous} side="previous" /> : <span />}
+        {next ? <NeighbourCard media={next} side="next" /> : <span />}
+    </div>
+);
+
+const NeighbourCard = ({ media, side }: { media: Media; side: 'previous' | 'next' }) => {
+    const Icon = side === 'previous' ? ChevronLeftIcon : ChevronRightIcon;
+    return (
+        <Link
+            href={`/media/${media.id}`}
+            {...STEP}
+            className={cn(
+                'group flex min-w-0 items-center gap-3 rounded-2xl border bg-card p-2 transition hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none',
+                side === 'next' && 'flex-row-reverse text-right',
+            )}
+        >
+            <Icon className="size-5 shrink-0 text-muted-foreground transition group-hover:text-foreground" />
+            <MediaThumb media={media} fit="contain" className="aspect-video w-24 shrink-0 rounded-lg sm:w-32" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-xs text-muted-foreground">{side === 'previous' ? 'Previous' : 'Next'}</span>
+                <span className="truncate text-sm font-medium">{media.title}</span>
+            </span>
+        </Link>
+    );
 };
 
 const PhotoArrow = ({ to, side }: { to: number | null; side: 'left' | 'right' }) => {

@@ -33,6 +33,11 @@ source_interface() {
   fi
 }
 
+# Whether an interface has a live link (a cable plugged in, a phone connected...).
+active() {
+  ifconfig "$1" 2>/dev/null | grep -q 'status: active'
+}
+
 running() {
   pgrep -x InternetSharing >/dev/null 2>&1
 }
@@ -44,9 +49,13 @@ start() {
   fi
   local source
   source="$(source_interface)"
-  if [ "$source" = "$WIFI" ]; then
-    echo "The Mac's internet comes over Wi-Fi ($WIFI), which can't also host the hotspot." >&2
-    echo "Connect the USB LAN adapter (or an iPhone over USB) first, or set HOTSPOT_SOURCE." >&2
+  if [ "$source" = "$WIFI" ] || ! active "$source"; then
+    echo "No connection to share: macOS only hosts a Wi-Fi hotspot while it shares another, live" >&2
+    echo "link ($source isn't connected). Plug a cable into the USB LAN adapter, or share an iPhone" >&2
+    echo "over USB, then run this again." >&2
+    echo >&2
+    echo "Without one: turn on your phone's own hotspot (password 12345678), join it from this" >&2
+    echo "Mac, then run 'npm run dev:phone' and open the address it prints on the phone." >&2
     exit 1
   fi
 
@@ -80,6 +89,12 @@ start() {
     if ipconfig getifaddr bridge100 >/dev/null 2>&1; then break; fi
     sleep 1
   done
+
+  if ! running; then
+    echo "macOS didn't start the hotspot. Turn it on in System Settings > General > Sharing >" >&2
+    echo "Internet Sharing (share $source to Wi-Fi, network \"$NAME\", password $PASSWORD)." >&2
+    exit 1
+  fi
 
   local ip
   ip="$(ipconfig getifaddr bridge100 2>/dev/null || true)"

@@ -171,6 +171,7 @@ export default function Show({
                 <SwipeStage media={media} previous={previous} next={next}>
                     <Viewer media={media} previous={previous?.id ?? null} next={next?.id ?? null} />
                 </SwipeStage>
+                {before.length || after.length ? <Filmstrip media={media} before={before} after={after} /> : null}
 
                 <div className="flex flex-wrap items-center gap-1.5">
                     {media.tags.map((tag) => (
@@ -366,8 +367,6 @@ const ImageViewer = ({ media, previous, next }: { media: Media; previous: number
                 fetchPriority="high"
                 className="size-full object-contain"
             />
-            <PhotoArrow to={previous} side="left" />
-            <PhotoArrow to={next} side="right" />
         </div>
     );
 };
@@ -416,6 +415,54 @@ const useLookahead = (before: Media[], after: Media[]) => {
 
 /** How much slower each picture moves than its frame while dragging. */
 const PARALLAX = 0.25;
+
+/**
+ * The loaded neighbourhood as a strip of thumbnails, newer on the left, the current one
+ * highlighted and kept in the middle. Any of them is one click away.
+ */
+const Filmstrip = ({ media, before, after }: { media: Media; before: Media[]; after: Media[] }) => {
+    const strip = useRef<HTMLDivElement>(null);
+    const current = useRef<HTMLDivElement>(null);
+    const items = [...[...before].reverse(), media, ...after];
+
+    useEffect(() => {
+        const box = strip.current;
+        const tile = current.current;
+        if (!box || !tile) return;
+        // Scroll the strip itself, never the page.
+        box.scrollTo({ left: tile.offsetLeft - (box.clientWidth - tile.clientWidth) / 2, behavior: 'smooth' });
+    }, [media.id]);
+
+    return (
+        <div
+            ref={strip}
+            className="relative -mx-1 flex gap-2 overflow-x-auto px-1 py-1 [mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+            {items.map((item) =>
+                item.id === media.id ? (
+                    <div
+                        key={item.id}
+                        ref={current}
+                        aria-current="true"
+                        className="shrink-0 overflow-hidden rounded-lg ring-2 ring-primary ring-offset-2 ring-offset-background"
+                    >
+                        <MediaThumb media={item} preview={false} showDuration={false} className="aspect-video h-16" />
+                    </div>
+                ) : (
+                    <Link
+                        key={item.id}
+                        href={`/media/${item.id}`}
+                        {...STEP}
+                        title={item.title}
+                        className="shrink-0 overflow-hidden rounded-lg opacity-55 transition hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                    >
+                        <MediaThumb media={item} preview={false} showDuration={false} className="aspect-video h-14" />
+                    </Link>
+                ),
+            )}
+        </div>
+    );
+};
 const GAP = 16;
 
 /** Lets the photo arrows and keys ask the stage to slide instead of jumping. */
@@ -496,7 +543,10 @@ const SwipeStage = ({
                 key={item.id}
                 aria-hidden
                 onClick={() => slide(which)}
-                className={cn('absolute inset-y-0 cursor-pointer overflow-hidden rounded-2xl bg-black', motion)}
+                className={cn(
+                    'absolute inset-y-3 cursor-pointer overflow-hidden rounded-2xl bg-black shadow-xl',
+                    motion,
+                )}
                 style={{
                     left: centre,
                     width: slot,
@@ -520,7 +570,38 @@ const SwipeStage = ({
                         />
                     )}
                 </div>
+                <div
+                    className={cn(
+                        'pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-0.5 bg-gradient-to-t from-black/80 to-transparent p-4 pt-12 text-white',
+                        which === 'next' && 'items-end text-right',
+                    )}
+                >
+                    <span className="text-[11px] font-medium tracking-wider text-white/60 uppercase">
+                        {which === 'previous' ? 'Previous' : 'Next'}
+                    </span>
+                    <span className="max-w-full truncate text-sm font-medium">{item.title}</span>
+                </div>
             </div>
+        );
+    };
+
+    /** A round button over the visible strip of a neighbour; it fades while dragging. */
+    const arrow = (which: 'previous' | 'next') => {
+        const Icon = which === 'previous' ? ChevronLeftIcon : ChevronRightIcon;
+        const strip = centre - GAP;
+        return (
+            <button
+                type="button"
+                aria-label={which === 'previous' ? 'Previous' : 'Next'}
+                onClick={() => slide(which)}
+                className="absolute top-1/2 z-20 hidden size-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white shadow-xl backdrop-blur-md transition hover:scale-105 hover:bg-black/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none sm:flex"
+                style={{
+                    left: which === 'previous' ? strip / 2 : (width || 0) - strip / 2,
+                    opacity: 1 - Math.min(1, Math.abs(offset) / (step / 3)),
+                }}
+            >
+                <Icon className="size-5" />
+            </button>
         );
     };
 
@@ -530,7 +611,7 @@ const SwipeStage = ({
         <SlideContext.Provider value={slide}>
             <div
                 ref={stage}
-                className="relative touch-pan-y overflow-hidden"
+                className="relative isolate touch-pan-y overflow-hidden rounded-3xl py-3"
                 onPointerDown={(event) => {
                     if (event.pointerType === 'mouse') return;
                     drag.current = { x: event.clientX, y: event.clientY, locked: null };
@@ -564,10 +645,21 @@ const SwipeStage = ({
                     wheel.current = window.setTimeout(() => settle(moved), 120);
                 }}
             >
+                {/* Ambient light: the current picture, blurred, behind everything. */}
+                {hasThumbnail(media) ? (
+                    <img
+                        aria-hidden
+                        src={thumbnailUrl(media)}
+                        alt=""
+                        className="pointer-events-none absolute inset-0 -z-10 size-full scale-125 object-cover opacity-40 blur-3xl saturate-150 dark:opacity-30"
+                    />
+                ) : null}
                 {previous ? side(previous, 'previous') : null}
                 {next ? side(next, 'next') : null}
+                {previous && width ? arrow('previous') : null}
+                {next && width ? arrow('next') : null}
                 <div
-                    className={cn('relative z-10 mx-auto overflow-hidden rounded-2xl', motion)}
+                    className={cn('relative z-10 mx-auto overflow-hidden rounded-2xl shadow-2xl', motion)}
                     style={{
                         width: width ? slot : undefined,
                         opacity: 1 - 0.65 * away,
@@ -580,30 +672,6 @@ const SwipeStage = ({
                 </div>
             </div>
         </SlideContext.Provider>
-    );
-};
-
-const PhotoArrow = ({ to, side }: { to: number | null; side: 'left' | 'right' }) => {
-    const slide = useContext(SlideContext);
-    if (to === null) return null;
-    const Icon = side === 'left' ? ChevronLeftIcon : ChevronRightIcon;
-    return (
-        <Link
-            href={`/media/${to}`}
-            {...STEP}
-            onClick={(event) => {
-                if (!slide) return;
-                event.preventDefault();
-                slide(side === 'left' ? 'previous' : 'next');
-            }}
-            aria-label={side === 'left' ? 'Previous photo' : 'Next photo'}
-            className={cn(
-                'absolute top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition hover:bg-black/65 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100',
-                side === 'left' ? 'left-3' : 'right-3',
-            )}
-        >
-            <Icon className="size-6" />
-        </Link>
     );
 };
 

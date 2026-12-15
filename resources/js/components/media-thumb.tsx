@@ -33,6 +33,7 @@ const MediaThumb = ({ media, className, showDuration = true, preview = true, pri
     const [previewing, setPreviewing] = useState(false);
     const [previewReady, setPreviewReady] = useState(false);
     const [previewFailed, setPreviewFailed] = useState(false);
+    const [previewAsImage, setPreviewAsImage] = useState(false);
     const intent = useRef<number | null>(null);
     const Icon = KIND_ICONS[media.kind];
     const length = showDuration ? formatDuration(media.duration) : null;
@@ -98,18 +99,38 @@ const MediaThumb = ({ media, className, showDuration = true, preview = true, pri
                 </div>
             )}
             {canPreview && previewing ? (
-                <img
-                    src={previewUrl(media)}
-                    alt=""
-                    aria-hidden="true"
-                    decoding="async"
-                    onLoad={() => setPreviewReady(true)}
-                    onError={() => setPreviewFailed(true)}
-                    className={cn(
-                        'absolute inset-0 size-full object-cover transition-opacity duration-200',
-                        previewReady ? 'opacity-100' : 'opacity-0',
-                    )}
-                />
+                previewAsImage ? (
+                    // Media analyzed before previews became videos has an animated WebP.
+                    <img
+                        src={previewUrl(media)}
+                        alt=""
+                        aria-hidden="true"
+                        decoding="async"
+                        onLoad={() => setPreviewReady(true)}
+                        onError={() => setPreviewFailed(true)}
+                        className={cn(
+                            'absolute inset-0 size-full object-cover transition-opacity duration-200',
+                            previewReady ? 'opacity-100' : 'opacity-0',
+                        )}
+                    />
+                ) : (
+                    <video
+                        src={previewUrl(media)}
+                        aria-hidden="true"
+                        muted
+                        loop
+                        autoPlay
+                        playsInline
+                        disablePictureInPicture
+                        preload="auto"
+                        onPlaying={() => setPreviewReady(true)}
+                        onError={() => setPreviewAsImage(true)}
+                        className={cn(
+                            'pointer-events-none absolute inset-0 size-full object-cover transition-opacity duration-200',
+                            previewReady ? 'opacity-100' : 'opacity-0',
+                        )}
+                    />
+                )
             ) : null}
             {length ? (
                 <span className="absolute right-1.5 bottom-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums">

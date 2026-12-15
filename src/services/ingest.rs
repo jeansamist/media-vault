@@ -181,7 +181,7 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
         Some(duration) => tokio::join!(
             async {
                 match wants(&media.preview_key) {
-                    true => animated_preview(&config, plain, duration).await,
+                    true => video_preview(&config, plain, duration).await,
                     false => None,
                 }
             },
@@ -315,11 +315,12 @@ async fn timeline_sprite(config: &Vault, path: &Path, duration: f64) -> Option<V
     run_for_bytes(command, 3.minutes()).await
 }
 
-/// Makes a small looping WebP from six short clips at random points in the source video,
-/// seeking to each clip rather than decoding everything before it.
-async fn animated_preview(config: &Vault, path: &Path, duration: f64) -> Option<Vec<u8>> {
+/// Makes a short silent MP4 from six clips at random points in the source video, played in a
+/// loop on hover. Each clip is its own input seeked to its start, so nothing before it is
+/// decoded.
+async fn video_preview(config: &Vault, path: &Path, duration: f64) -> Option<Vec<u8>> {
     const CLIPS: usize = 6;
-    const CLIP_SECONDS: f64 = 1.2;
+    const CLIP_SECONDS: f64 = 1.6;
     let mut starts = (0..CLIPS)
         .map(|_| {
             let sample = OsRng.next_u32() as f64 / u32::MAX as f64;
@@ -331,7 +332,7 @@ async fn animated_preview(config: &Vault, path: &Path, duration: f64) -> Option<
     let mut graph = String::new();
     for index in 0..CLIPS {
         graph.push_str(&format!(
-            "[{index}:v]setpts=PTS-STARTPTS,fps=5,scale='min(480,iw)':-2:flags=fast_bilinear,setsar=1[o{index}];"
+            "[{index}:v]setpts=PTS-STARTPTS,fps=24,scale='min(480,iw)':-2,setsar=1,format=yuv420p[o{index}];"
         ));
     }
     for index in 0..CLIPS {
@@ -339,6 +340,8 @@ async fn animated_preview(config: &Vault, path: &Path, duration: f64) -> Option<
     }
     graph.push_str(&format!("concat=n={CLIPS}:v=1:a=0[out]"));
 
+    // MP4 needs a seekable output to put its index first, so it goes through a file.
+    let output = path.with_extension("preview.mp4");
     let mut command = ffmpeg_with_inputs(
         config,
         path,
@@ -351,21 +354,36 @@ async fn animated_preview(config: &Vault, path: &Path, duration: f64) -> Option<
             "-map",
             "[out]",
             "-an",
-            "-loop",
-            "0",
             "-c:v",
-            "libwebp_anim",
-            "-quality",
-            "55",
+            "libx264",
             "-preset",
-            "picture",
-            "-f",
-            "webp",
-            "pipe:1",
+            "veryfast",
+            "-crf",
+            "27",
+            "-profile:v",
+            "main",
+            "-movflags",
+            "+faststart",
+            "-threads",
+            "2",
+            "-y",
         ]
         .map(String::from),
     );
-    run_for_bytes(command, 3.minutes()).await
+    command.push(output.to_string_lossy().into_owned());
+
+    let made = Process::new(command)
+        .timeout(3.minutes())
+        .run()
+        .await
+        .ok()
+        .is_some_and(|result| result.successful());
+    let bytes = match made {
+        true => tokio::fs::read(&output).await.ok().filter(|bytes| !bytes.is_empty()),
+        false => None,
+    };
+    let _ = tokio::fs::remove_file(&output).await;
+    bytes
 }
 
 /// An ffmpeg command line that opens `path` once per `(seek, length)`, each input-seeked.

@@ -69,7 +69,9 @@ const PageHeader = ({
                             {index > 0 ? <BreadcrumbSeparator /> : null}
                             <BreadcrumbItem>
                                 {index === crumbs.length - 1 || !crumb.href ? (
-                                    <BreadcrumbPage className="max-w-56 truncate">{crumb.label}</BreadcrumbPage>
+                                    <BreadcrumbPage className="max-w-56 truncate" title={crumb.label}>
+                                        {crumb.label}
+                                    </BreadcrumbPage>
                                 ) : (
                                     <BreadcrumbLink render={<Link href={crumb.href} />}>{crumb.label}</BreadcrumbLink>
                                 )}
@@ -81,11 +83,17 @@ const PageHeader = ({
         ) : null}
 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex min-w-0 flex-col gap-1.5">
-                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                    {Icon ? <Icon className="size-6 shrink-0 text-muted-foreground" aria-hidden /> : null}
-                    <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
-                    {badge}
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <div className="flex min-w-0 items-start gap-2.5">
+                    {Icon ? <Icon className="mt-1 size-6 shrink-0 text-muted-foreground" aria-hidden /> : null}
+                    {/* Long names (often file names without spaces) wrap at most twice, then fade into "…". */}
+                    <h1
+                        className="line-clamp-2 min-w-0 text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl"
+                        title={typeof title === 'string' ? title : undefined}
+                    >
+                        {title}
+                    </h1>
+                    {badge ? <div className="mt-1 shrink-0 sm:mt-1.5">{badge}</div> : null}
                 </div>
                 {description ? <p className="max-w-2xl text-sm text-muted-foreground">{description}</p> : null}
                 {meta ? <p className="text-xs text-muted-foreground/80">{meta}</p> : null}

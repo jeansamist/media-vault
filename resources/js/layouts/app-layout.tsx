@@ -18,8 +18,11 @@ const sameFrame = (a: Frame, b: Frame) =>
  * The frame around every page once the vault is open. Set as each page's
  * Inertia `layout`, so it stays mounted between visits: the sidebar keeps its
  * state, and uploads keep going while you browse.
+ *
+ * A `function`, not an arrow: Inertia treats an arrow function `layout` as a
+ * resolver and calls it directly instead of rendering it as a component.
  */
-const AppLayout = ({ children }: { children: ReactNode }) => {
+function AppLayout({ children }: { children: ReactNode }) {
     const { props, component } = usePage();
     const [frame, setFrameState] = useState<Frame>({ currentFolder: null });
     const [importing, setImporting] = useState(false);
@@ -61,6 +64,6 @@ const AppLayout = ({ children }: { children: ReactNode }) => {
             </UploadProvider>
         </ShellContext.Provider>
     );
-};
+}
 
 export { AppLayout };

@@ -1,7 +1,7 @@
 use laravel::model::update;
 use laravel::queue::{Queueable, job};
 
-use crate::jobs::AnalyzeMedia;
+use crate::jobs::GenerateMediaElements;
 use crate::models::{Analysis, Media, MediaStatus};
 use crate::services::ingest;
 
@@ -49,6 +49,6 @@ async fn process(media: &Media, public_key: &str) -> laravel::Result<()> {
         content_hash: Some(fingerprint),
     })
     .await?;
-    AnalyzeMedia { media: current }.dispatch().await?;
+    GenerateMediaElements { media: current }.dispatch().await?;
     Ok(())
 }

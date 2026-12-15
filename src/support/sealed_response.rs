@@ -7,7 +7,7 @@ use laravel::http::Streamed;
 use laravel::prelude::*;
 
 use crate::services::crypto::FileKey;
-use crate::services::sealed_file::{CHUNK, Reader};
+use crate::services::sealed_file::Reader;
 
 pub async fn sealed_response(
     path: &Path,
@@ -32,15 +32,25 @@ pub async fn sealed_response(
             return Ok(());
         }
 
-        let mut index = start / CHUNK;
-        while index * CHUNK <= end {
+        const RESPONSE_CHUNK: usize = 1024 * 1024;
+        let chunk_size = reader.chunk_size();
+        let mut index = start / chunk_size;
+        let mut output = Vec::with_capacity(RESPONSE_CHUNK);
+        while index * chunk_size <= end {
             let chunk = reader.chunk(index).await?;
-            let offset = index * CHUNK;
+            let offset = index * chunk_size;
             let from = start.saturating_sub(offset) as usize;
             let to = ((end - offset + 1) as usize).min(chunk.len());
 
-            sender.send(chunk[from..to].to_vec()).await?;
+            output.extend_from_slice(&chunk[from..to]);
+            if output.len() >= RESPONSE_CHUNK {
+                sender.send(std::mem::take(&mut output)).await?;
+                output = Vec::with_capacity(RESPONSE_CHUNK);
+            }
             index += 1;
+        }
+        if !output.is_empty() {
+            sender.send(output).await?;
         }
 
         Ok(())

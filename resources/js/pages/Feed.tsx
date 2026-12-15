@@ -264,7 +264,7 @@ const FeedItem = ({ media, folder, index, active, near, muted, onToggleMute }: F
                     muted={muted}
                     loop
                     playsInline
-                    preload={active ? 'auto' : 'none'}
+                    preload={active ? 'metadata' : 'none'}
                     onClick={togglePlay}
                     className="relative z-10 max-h-full max-w-full cursor-pointer object-contain"
                 />

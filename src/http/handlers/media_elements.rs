@@ -1,7 +1,7 @@
 use laravel::model::update;
 use laravel::prelude::*;
 
-use crate::jobs::AnalyzeMedia;
+use crate::jobs::GenerateMediaElements;
 use crate::models::{Analysis, Media};
 
 pub async fn store(mut media: Media) -> laravel::Result<Redirect> {
@@ -18,7 +18,7 @@ pub async fn store(mut media: Media) -> laravel::Result<Redirect> {
         error: None::<String>,
     })
     .await?;
-    AnalyzeMedia { media }.dispatch().await?;
+    GenerateMediaElements { media }.dispatch().await?;
 
     Ok(Redirect::back().with("status", "Preview generation queued."))
 }

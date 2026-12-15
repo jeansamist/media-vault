@@ -1,10 +1,9 @@
 //! Encrypted files that can be read from any offset, so video can seek without decrypting
 //! everything before the playhead.
 //!
-//! Layout: `VLT1`, a 16-byte random nonce prefix, then chunks of up to 64 KiB of plaintext,
-//! each sealed with XChaCha20-Poly1305. A chunk's nonce is the prefix plus its index, and its
-//! associated data is the file's total plaintext length, so reordering, swapping, or
-//! truncating chunks all fail authentication.
+//! VLT1 files use 64 KiB chunks; VLT2 files use 1 MiB chunks. Both layouts start with a
+//! 16-byte random nonce prefix, then independently sealed XChaCha20-Poly1305 chunks. A chunk's
+//! nonce is the prefix plus its index, and its associated data is the plaintext length.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -16,9 +15,12 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 
 use crate::services::crypto::FileKey;
 
-const MAGIC: &[u8; 4] = b"VLT1";
+const MAGIC_V1: &[u8; 4] = b"VLT1";
+const MAGIC_V2: &[u8; 4] = b"VLT2";
+const MAGIC: &[u8; 4] = MAGIC_V2;
 const HEADER: u64 = 4 + 16;
-pub const CHUNK: u64 = 64 * 1024;
+const LEGACY_CHUNK: u64 = 64 * 1024;
+pub const CHUNK: u64 = 1024 * 1024;
 const TAG: u64 = 16;
 
 /// Encrypts `source` into `destination` and returns the plaintext size.
@@ -40,8 +42,9 @@ pub async fn open_bytes(path: &Path, key: &FileKey) -> laravel::Result<Vec<u8>> 
     let mut reader = Reader::open(path, key).await?;
     let mut plain = Vec::with_capacity(reader.len() as usize);
     let mut index = 0;
+    let chunk_size = reader.chunk_size();
 
-    while index * CHUNK < reader.len() {
+    while index * chunk_size < reader.len() {
         plain.extend(reader.chunk(index).await?);
         index += 1;
     }
@@ -94,6 +97,7 @@ pub struct Reader {
     cipher: XChaCha20Poly1305,
     prefix: [u8; 16],
     len: u64,
+    chunk_size: u64,
 }
 
 impl Reader {
@@ -103,15 +107,20 @@ impl Reader {
 
         let mut header = [0u8; HEADER as usize];
         file.read_exact(&mut header).await?;
-        if &header[..4] != MAGIC {
+        let chunk_size = if &header[..4] == MAGIC_V1.as_slice() {
+            LEGACY_CHUNK
+        } else if &header[..4] == MAGIC_V2.as_slice() {
+            CHUNK
+        } else {
             return Err(laravel::Error::msg("This isn't a vault file."));
-        }
+        };
 
         Ok(Self {
             file,
             cipher: XChaCha20Poly1305::new((&**key).into()),
             prefix: header[4..].try_into().expect("16 bytes"),
-            len: plain_len(sealed_len),
+            len: plain_len_for(sealed_len, chunk_size),
+            chunk_size,
         })
     }
 
@@ -124,13 +133,19 @@ impl Reader {
         self.len == 0
     }
 
+    pub fn chunk_size(&self) -> u64 {
+        self.chunk_size
+    }
+
     /// Decrypts chunk `index` and returns its plaintext.
     pub async fn chunk(&mut self, index: u64) -> laravel::Result<Vec<u8>> {
-        let start = index * CHUNK;
-        let length = (self.len - start).min(CHUNK);
+        let start = index * self.chunk_size;
+        let length = (self.len - start).min(self.chunk_size);
         let mut sealed = vec![0u8; (length + TAG) as usize];
 
-        self.file.seek(SeekFrom::Start(HEADER + index * (CHUNK + TAG))).await?;
+        self.file
+            .seek(SeekFrom::Start(HEADER + index * (self.chunk_size + TAG)))
+            .await?;
         self.file.read_exact(&mut sealed).await?;
 
         self.cipher
@@ -151,11 +166,11 @@ impl Reader {
         end: u64,
         mut each: impl AsyncFnMut(Vec<u8>) -> laravel::Result<()>,
     ) -> laravel::Result<()> {
-        let mut index = start / CHUNK;
+        let mut index = start / self.chunk_size;
 
-        while index * CHUNK <= end {
+        while index * self.chunk_size <= end {
             let chunk = self.chunk(index).await?;
-            let chunk_start = index * CHUNK;
+            let chunk_start = index * self.chunk_size;
             let from = start.saturating_sub(chunk_start) as usize;
             let to = ((end - chunk_start + 1) as usize).min(chunk.len());
 
@@ -169,8 +184,12 @@ impl Reader {
 
 /// The plaintext length of a sealed file of `sealed_len` bytes.
 pub fn plain_len(sealed_len: u64) -> u64 {
+    plain_len_for(sealed_len, CHUNK)
+}
+
+fn plain_len_for(sealed_len: u64, chunk_size: u64) -> u64 {
     let body = sealed_len.saturating_sub(HEADER);
-    let chunks = body.div_ceil(CHUNK + TAG);
+    let chunks = body.div_ceil(chunk_size + TAG);
     body.saturating_sub(chunks * TAG)
 }
 

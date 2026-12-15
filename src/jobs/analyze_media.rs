@@ -5,8 +5,7 @@ use laravel::queue::{Queueable, job};
 use crate::models::{Analysis, Media, User, clean_tags};
 use crate::services::ingest;
 
-/// Reads a new file's metadata, cuts its thumbnail and tags it, from the plain staging copy
-/// that it then deletes. The media is already encrypted and playable while this runs.
+/// Tags and indexes media after its encrypted previews are ready, then deletes the staging copy.
 #[derive(Queueable)]
 pub struct AnalyzeMedia {
     pub media: Media,

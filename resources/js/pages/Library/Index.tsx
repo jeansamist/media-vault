@@ -563,7 +563,7 @@ export default function Index({
           </div>
         ) : null}
 
-        {folder && media.length ? (
+        {searching && media.length ? (
           <div className="grid grid-cols-1 gap-x-3 gap-y-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {media.map((item) => (
               <MediaCard
@@ -582,11 +582,13 @@ export default function Index({
             ))}
           </div>
         ) : (
-          <EmptyLibrary
-            searching={searching}
-            inFolder={Boolean(folder)}
-            hasFolders={subfolders.length > 0}
-          />
+          searching && (
+            <EmptyLibrary
+              searching={searching}
+              inFolder={Boolean(folder)}
+              hasFolders={subfolders.length > 0}
+            />
+          )
         )}
         <div
           ref={sentinel}

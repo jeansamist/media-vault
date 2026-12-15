@@ -85,7 +85,7 @@ pub struct Analysis {
     pub tags: Vec<String>,
 }
 
-/// Reads metadata, cuts and encrypts a thumbnail, and asks the local model for tags.
+/// Generates any missing encrypted visual elements, then optionally asks the local model for tags.
 pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -> laravel::Result<Analysis> {
     let config = laravel::config().section::<Vault>().clone();
     let visual = matches!(media.kind, MediaKind::Video | MediaKind::Image | MediaKind::Audio);
@@ -99,34 +99,42 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
     } else {
         Info::default()
     };
-    let thumbnail = if visual {
-        thumbnail(&config, plain, media.kind, info.duration).await
+    let thumbnail = if visual && media.thumbnail_key.is_none() {
+        create_thumbnail(&config, plain, media.kind, info.duration).await
     } else {
         None
     };
-    if media.kind == MediaKind::Video && thumbnail.is_none() {
+    if media.kind == MediaKind::Video && media.thumbnail_key.is_none() && thumbnail.is_none() {
         return Err(laravel::Error::msg("Could not generate a video thumbnail."));
     }
-    let preview = match (media.kind, info.duration) {
-        (MediaKind::Video, Some(duration)) if duration.is_finite() && duration > 0.0 => {
+    let preview = match (media.kind, info.duration, media.preview_key.is_none()) {
+        (MediaKind::Video, Some(duration), true) if duration.is_finite() && duration > 0.0 => {
             animated_preview(&config, plain, duration).await
         }
         _ => None,
     };
-    if media.kind == MediaKind::Video && preview.is_none() {
+    if media.kind == MediaKind::Video && media.preview_key.is_none() && preview.is_none() {
         return Err(laravel::Error::msg("Could not generate the hover preview."));
     }
-    let storyboard = match (media.kind, info.duration) {
-        (MediaKind::Video, Some(duration)) if duration.is_finite() && duration > 0.0 => {
+    let storyboard = match (media.kind, info.duration, media.storyboard_key.is_none()) {
+        (MediaKind::Video, Some(duration), true) if duration.is_finite() && duration > 0.0 => {
             timeline_sprite(&config, plain, duration).await
         }
         _ => None,
     };
-    if media.kind == MediaKind::Video && storyboard.is_none() {
+    if media.kind == MediaKind::Video && media.storyboard_key.is_none() && storyboard.is_none() {
         return Err(laravel::Error::msg("Could not generate timeline preview images."));
     }
-    let thumbnail_file = match &thumbnail {
-        Some(bytes) if media.kind == MediaKind::Audio => {
+    let audio_thumbnail = if media.kind == MediaKind::Audio && tag {
+        match &thumbnail {
+            Some(bytes) => Some(bytes.clone()),
+            None => create_thumbnail(&config, plain, media.kind, info.duration).await,
+        }
+    } else {
+        None
+    };
+    let thumbnail_file = match &audio_thumbnail {
+        Some(bytes) => {
             let path = media.staging_path().with_extension("jpg");
             tokio::fs::write(&path, bytes).await.ok().map(|_| path)
         }
@@ -159,7 +167,7 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
             sealed_file::seal_bytes(&bytes, &media.thumbnail_path(), &key).await?;
             Some(crypto::seal_file_key(public_key, &key)?)
         }
-        None => None,
+        None => media.thumbnail_key.clone(),
     };
 
     let preview_key = match preview {
@@ -168,7 +176,7 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
             sealed_file::seal_bytes(&bytes, &media.preview_path(), &key).await?;
             Some(crypto::seal_file_key(public_key, &key)?)
         }
-        None => None,
+        None => media.preview_key.clone(),
     };
 
     let storyboard_key = match storyboard {
@@ -177,7 +185,7 @@ pub async fn analyze(media: &Media, plain: &Path, public_key: &str, tag: bool) -
             sealed_file::seal_bytes(&bytes, &media.storyboard_path(), &key).await?;
             Some(crypto::seal_file_key(public_key, &key)?)
         }
-        None => None,
+        None => media.storyboard_key.clone(),
     };
 
     Ok(Analysis {
@@ -347,7 +355,7 @@ async fn inspect(config: &Vault, path: &Path) -> laravel::Result<Info> {
 }
 
 /// A JPEG frame from a fifth of the way into a video, or a scaled-down image or cover art.
-async fn thumbnail(config: &Vault, path: &Path, kind: MediaKind, duration: Option<f64>) -> Option<Vec<u8>> {
+async fn create_thumbnail(config: &Vault, path: &Path, kind: MediaKind, duration: Option<f64>) -> Option<Vec<u8>> {
     let path = path.to_string_lossy();
     let offset = match (kind, duration) {
         (MediaKind::Video, Some(duration)) => format!("{:.2}", duration * 0.2),
@@ -500,7 +508,7 @@ pub struct NewFile<'a> {
 pub async fn add_file(file: NewFile<'_>, public_key: &str) -> laravel::Result<Option<Media>> {
     use laravel::model::{create, update};
 
-    use crate::jobs::AnalyzeMedia;
+    use crate::jobs::GenerateMediaElements;
     use crate::models::MediaStatus;
 
     let fingerprint = fingerprint(file.path).await?;
@@ -554,6 +562,6 @@ pub async fn add_file(file: NewFile<'_>, public_key: &str) -> laravel::Result<Op
     })
     .await?;
 
-    AnalyzeMedia { media: media.clone() }.dispatch().await?;
+    GenerateMediaElements { media: media.clone() }.dispatch().await?;
     Ok(Some(media))
 }

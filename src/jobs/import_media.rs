@@ -4,7 +4,7 @@ use laravel::queue::{Queueable, job};
 use laravel::stream::TryStreamExt;
 use tokio::io::AsyncWriteExt;
 
-use crate::jobs::AnalyzeMedia;
+use crate::jobs::GenerateMediaElements;
 use crate::models::{Media, MediaKind, MediaStatus, User};
 use crate::services::downloader::{self, DownloaderUnavailable};
 use crate::services::ingest::{self, mime_for_extension};
@@ -133,9 +133,9 @@ async fn import(media: &Media) -> laravel::Result<()> {
         tracing::info!(%error, "couldn't remove the finished download from the downloader");
     }
 
-    // The staging copy now belongs to the analysis, which deletes it when done...
+    // The staging copy now belongs to element generation and analysis, which deletes it when done...
     current.status = MediaStatus::Ready;
-    AnalyzeMedia { media: current }.dispatch().await?;
+    GenerateMediaElements { media: current }.dispatch().await?;
 
     Ok(())
 }

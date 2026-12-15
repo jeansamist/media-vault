@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Runs the vault for other devices on the same network too, like your phone on this Mac's
+# hotspot: it listens on every interface and prints the address to open.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# This Mac's hotspot (Internet Sharing) first, then the Wi-Fi it's joined, then any wired link.
+ip=""
+for interface in bridge100 en0 en13; do
+  ip="$(ipconfig getifaddr "$interface" 2>/dev/null || true)"
+  [ -n "$ip" ] && break
+done
+if [ -z "$ip" ]; then
+  echo "This Mac isn't on a network yet. Turn on its hotspot or join one, then run this again." >&2
+  exit 1
+fi
+
+port="$(grep '^SERVER_PORT=' .env 2>/dev/null | cut -d= -f2 || true)"
+echo
+echo "  On your phone (same network), open:  http://$ip:${port:-8001}"
+echo
+
+export SERVER_HOST=0.0.0.0 DEV_HOST="$ip"
+cargo run --quiet -- migrate
+exec npm run dev

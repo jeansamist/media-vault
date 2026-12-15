@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Turns this Mac into a Wi-Fi hotspot (macOS Internet Sharing), so your phone can join it and
+# open the vault. Usage: bin/hotspot start | stop | status
+#
+# macOS can only broadcast Wi-Fi while it shares another connection (the USB LAN adapter, an
+# iPhone over USB...): one Wi-Fi card can't join a network and host one at the same time.
+# Internet Sharing has no official command line; this writes the same settings System Settings
+# does (com.apple.nat) and starts the sharing service. Your previous settings are backed up on
+# start and put back on stop.
+set -euo pipefail
+
+NAME="${HOTSPOT_NAME:-MediaVault}"
+PASSWORD="${HOTSPOT_PASSWORD:-12345678}"
+WIFI="${HOTSPOT_WIFI:-en0}"
+PLIST=/Library/Preferences/SystemConfiguration/com.apple.nat.plist
+BACKUP="$PLIST.media-vault-backup"
+DAEMON=/System/Library/LaunchDaemons/com.apple.InternetSharing.plist
+BUDDY=/usr/libexec/PlistBuddy
+
+# The connection to share: the default route's interface, unless that's the Wi-Fi itself.
+source_interface() {
+  if [ -n "${HOTSPOT_SOURCE:-}" ]; then
+    echo "$HOTSPOT_SOURCE"
+    return
+  fi
+  local default
+  default="$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }' || true)"
+  if [ -n "$default" ] && [ "$default" != "$WIFI" ]; then
+    echo "$default"
+  else
+    # No other link yet: the USB LAN adapter. The hotspot still works offline for the vault.
+    echo en13
+  fi
+}
+
+running() {
+  pgrep -x InternetSharing >/dev/null 2>&1
+}
+
+start() {
+  if [ "${#PASSWORD}" -lt 8 ]; then
+    echo "The hotspot password needs at least 8 characters." >&2
+    exit 1
+  fi
+  local source
+  source="$(source_interface)"
+  if [ "$source" = "$WIFI" ]; then
+    echo "The Mac's internet comes over Wi-Fi ($WIFI), which can't also host the hotspot." >&2
+    echo "Connect the USB LAN adapter (or an iPhone over USB) first, or set HOTSPOT_SOURCE." >&2
+    exit 1
+  fi
+
+  sudo -v
+  if [ -f "$PLIST" ] && [ ! -f "$BACKUP" ]; then
+    sudo cp "$PLIST" "$BACKUP"
+  fi
+
+  sudo "$BUDDY" -c "Delete :NAT" "$PLIST" >/dev/null 2>&1 || true
+  sudo "$BUDDY" \
+    -c "Add :NAT dict" \
+    -c "Add :NAT:Enabled integer 1" \
+    -c "Add :NAT:PrimaryInterface dict" \
+    -c "Add :NAT:PrimaryInterface:Device string $source" \
+    -c "Add :NAT:PrimaryInterface:Enabled integer 1" \
+    -c "Add :NAT:SharingDevices array" \
+    -c "Add :NAT:SharingDevices:0 string $WIFI" \
+    -c "Add :NAT:AirPort dict" \
+    -c "Add :NAT:AirPort:Enabled integer 1" \
+    -c "Add :NAT:AirPort:NetworkName string $NAME" \
+    -c "Add :NAT:AirPort:NetworkPassword string $PASSWORD" \
+    -c "Add :NAT:AirPort:40BitEncrypt integer 0" \
+    -c "Add :NAT:AirPort:Channel integer 0" \
+    "$PLIST" >/dev/null
+
+  # Restart the service so it reads the new settings.
+  sudo launchctl unload -w "$DAEMON" >/dev/null 2>&1 || true
+  sudo launchctl load -w "$DAEMON"
+
+  for _ in $(seq 1 15); do
+    if ipconfig getifaddr bridge100 >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+
+  local ip
+  ip="$(ipconfig getifaddr bridge100 2>/dev/null || true)"
+  echo "Hotspot \"$NAME\" is on (password: $PASSWORD), sharing $source over $WIFI."
+  if [ -n "$ip" ]; then
+    echo "Join it on your phone, run 'npm run dev:phone', then open http://$ip:8001"
+  else
+    echo "It's starting. If your phone doesn't see it in a minute, check System Settings > General > Sharing."
+  fi
+}
+
+stop() {
+  sudo launchctl unload -w "$DAEMON" >/dev/null 2>&1 || true
+  if [ -f "$BACKUP" ]; then
+    sudo mv "$BACKUP" "$PLIST"
+  else
+    sudo "$BUDDY" -c "Set :NAT:Enabled 0" "$PLIST" >/dev/null 2>&1 || true
+  fi
+  echo "Hotspot off."
+}
+
+status() {
+  if running; then
+    echo "Hotspot is on. This Mac's address on it: $(ipconfig getifaddr bridge100 2>/dev/null || echo 'not ready yet')"
+  else
+    echo "Hotspot is off."
+  fi
+}
+
+case "${1:-status}" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  *)
+    echo "Usage: bin/hotspot start | stop | status" >&2
+    exit 1
+    ;;
+esac

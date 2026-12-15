@@ -11,6 +11,8 @@
         "build": "vp build",
         "setup": "bash bin/setup",
         "dev:all": "bash bin/dev",
+        "dev:phone": "bash bin/phone",
+        "hotspot": "bash bin/hotspot",
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",

@@ -26,6 +26,19 @@ The first visit asks for your profile name and password. There's only one profil
 | `npm run dev:all` | Applies new migrations, then runs the vault.        |
 | `npm run dev`     | Runs the vault without migrating first.             |
 
+## On your phone
+
+```bash
+npm run hotspot -- start   # this Mac broadcasts "MediaVault", password 12345678 (asks for sudo)
+npm run dev:phone          # runs the vault for the network too and prints the address to open
+npm run hotspot -- stop    # turns the hotspot off and restores your sharing settings
+```
+
+macOS can only host a hotspot while it shares another connection (the USB LAN adapter, an iPhone
+over USB): one Wi-Fi card can't join a network and broadcast one at once. Change the name or
+password with `HOTSPOT_NAME` / `HOTSPOT_PASSWORD`, and the shared link with `HOTSPOT_SOURCE`.
+On a Wi-Fi network both devices already share, `npm run dev:phone` alone is enough.
+
 ## Importing from links
 
 The vault reads pages and downloads videos itself. `extractor/extract.py` finds the formats a

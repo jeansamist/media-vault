@@ -39,7 +39,11 @@ export default defineConfig({
         alias: { '@': fileURLToPath(new URL('./resources/js', import.meta.url)) },
     },
     server: {
-        host: 'localhost',
+        // `npm run dev:phone` sets DEV_HOST to this Mac's address, so other devices on the
+        // network (your phone) load the page's scripts from it too.
+        ...(process.env.DEV_HOST
+            ? { host: '0.0.0.0', hmr: { host: process.env.DEV_HOST }, cors: { origin: true } }
+            : { host: 'localhost' }),
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.
         watch: { ignored: ['**/storage/**', '**/target/**'] },
     },

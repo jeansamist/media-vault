@@ -2,8 +2,10 @@
 # Turns this Mac into a Wi-Fi hotspot (macOS Internet Sharing), so your phone can join it and
 # open the vault. Usage: bin/hotspot start | stop | status
 #
-# macOS can only broadcast Wi-Fi while it shares another connection (the USB LAN adapter, an
-# iPhone over USB...): one Wi-Fi card can't join a network and host one at the same time.
+# macOS hosts Wi-Fi by "sharing" another connection into it. With a live one (a cable in the USB
+# LAN adapter, an iPhone over USB) the hotspot has internet; without one it shares the Thunderbolt
+# Bridge, which is never connected, and the hotspot is a local network: no internet, but your
+# phone reaches the vault.
 # Internet Sharing has no official command line; this writes the same settings System Settings
 # does (com.apple.nat) and starts the sharing service. Your previous settings are backed up on
 # start and put back on stop.
@@ -17,7 +19,8 @@ BACKUP="$PLIST.media-vault-backup"
 DAEMON=/System/Library/LaunchDaemons/com.apple.InternetSharing.plist
 BUDDY=/usr/libexec/PlistBuddy
 
-# The connection to share: the default route's interface, unless that's the Wi-Fi itself.
+# The connection to share: a live, non-Wi-Fi link when there is one, else the Thunderbolt Bridge
+# for an offline, local-only hotspot.
 source_interface() {
   if [ -n "${HOTSPOT_SOURCE:-}" ]; then
     echo "$HOTSPOT_SOURCE"
@@ -25,12 +28,28 @@ source_interface() {
   fi
   local default
   default="$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }' || true)"
-  if [ -n "$default" ] && [ "$default" != "$WIFI" ]; then
+  if [ -n "$default" ] && [ "$default" != "$WIFI" ] && active "$default"; then
     echo "$default"
-  else
-    # No other link yet: the USB LAN adapter. The hotspot still works offline for the vault.
-    echo en13
+    return
   fi
+  for interface in en13 en12 en11 en18 en16; do
+    if active "$interface"; then
+      echo "$interface"
+      return
+    fi
+  done
+  echo bridge0
+}
+
+# The network service macOS keeps for an interface, which its sharing settings refer to.
+service_id() {
+  local key
+  for key in $(scutil <<< "list Setup:/Network/Service/[^/]+/Interface" | awk '{ print $4 }'); do
+    if scutil <<< "show $key" | grep -q "DeviceName : $1\$"; then
+      echo "$key" | cut -d/ -f4
+      return
+    fi
+  done
 }
 
 # Whether an interface has a live link (a cable plugged in, a phone connected...).
@@ -49,17 +68,17 @@ start() {
   fi
   local source
   source="$(source_interface)"
-  if [ "$source" = "$WIFI" ] || ! active "$source"; then
-    echo "No connection to share: macOS only hosts a Wi-Fi hotspot while it shares another, live" >&2
-    echo "link ($source isn't connected). Plug a cable into the USB LAN adapter, or share an iPhone" >&2
-    echo "over USB, then run this again." >&2
-    echo >&2
-    echo "Without one: turn on your phone's own hotspot (password 12345678), join it from this" >&2
-    echo "Mac, then run 'npm run dev:phone' and open the address it prints on the phone." >&2
+  if [ "$source" = "$WIFI" ]; then
+    echo "Wi-Fi ($WIFI) can't share itself: set HOTSPOT_SOURCE to another interface." >&2
     exit 1
   fi
+  local service offline=""
+  service="$(service_id "$source")"
+  active "$source" || offline=" (offline: a local network, no internet)"
 
   sudo -v
+  # The Wi-Fi card hosts the network, so it must be on (it leaves any network it had joined).
+  networksetup -setairportpower "$WIFI" on >/dev/null 2>&1 || true
   if [ -f "$PLIST" ] && [ ! -f "$BACKUP" ]; then
     sudo cp "$PLIST" "$BACKUP"
   fi
@@ -71,6 +90,7 @@ start() {
     -c "Add :NAT:PrimaryInterface dict" \
     -c "Add :NAT:PrimaryInterface:Device string $source" \
     -c "Add :NAT:PrimaryInterface:Enabled integer 1" \
+    -c "Add :NAT:PrimaryService string $service" \
     -c "Add :NAT:SharingDevices array" \
     -c "Add :NAT:SharingDevices:0 string $WIFI" \
     -c "Add :NAT:AirPort dict" \
@@ -98,7 +118,7 @@ start() {
 
   local ip
   ip="$(ipconfig getifaddr bridge100 2>/dev/null || true)"
-  echo "Hotspot \"$NAME\" is on (password: $PASSWORD), sharing $source over $WIFI."
+  echo "Hotspot \"$NAME\" is on (password: $PASSWORD), sharing $source over $WIFI$offline."
   if [ -n "$ip" ]; then
     echo "Join it on your phone, run 'npm run dev:phone', then open http://$ip:8001"
   else

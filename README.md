@@ -34,8 +34,8 @@ npm run dev:phone          # runs the vault for the network too and prints the a
 npm run hotspot -- stop    # turns the hotspot off and restores your sharing settings
 ```
 
-macOS can only host a hotspot while it shares another connection (the USB LAN adapter, an iPhone
-over USB): one Wi-Fi card can't join a network and broadcast one at once. Change the name or
+With a cable in the USB LAN adapter (or an iPhone over USB) the hotspot shares its internet;
+without one it's an offline, local network: no internet, but your phone reaches the vault. Change the name or
 password with `HOTSPOT_NAME` / `HOTSPOT_PASSWORD`, and the shared link with `HOTSPOT_SOURCE`.
 On a Wi-Fi network both devices already share, `npm run dev:phone` alone is enough.
 

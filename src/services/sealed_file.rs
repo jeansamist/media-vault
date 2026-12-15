@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{Tag, XChaCha20Poly1305, XNonce};
 use rand_core::{OsRng, RngCore};
-use sha2::{Digest, Sha256};
 
 use crate::services::crypto::FileKey;
 
@@ -33,24 +32,26 @@ const TAG: u64 = 16;
 pub struct Sealed {
     /// The plaintext size.
     pub size: u64,
-    /// SHA-256 of the plaintext, started from the given prefix (see `seal_and_hash`).
+    /// The plaintext's hash from the hasher given to `seal_and_hash`.
     pub digest: String,
 }
 
 /// Encrypts `source` into `destination` and returns the plaintext size.
 pub async fn seal(source: &Path, destination: &Path, key: &FileKey) -> laravel::Result<u64> {
-    Ok(seal_and_hash(source, destination, key, Sha256::new(), Arc::default())
-        .await?
-        .size)
+    Ok(
+        seal_and_hash(source, destination, key, blake3::Hasher::new(), Arc::default())
+            .await?
+            .size,
+    )
 }
 
 /// Encrypts `source` into `destination` in one pass that also hashes the plaintext (into
-/// `hasher`, which may be keyed with a prefix) and counts sealed bytes into `progress`.
+/// `hasher`, which may be keyed) and counts sealed bytes into `progress`.
 pub async fn seal_and_hash(
     source: &Path,
     destination: &Path,
     key: &FileKey,
-    hasher: Sha256,
+    hasher: blake3::Hasher,
     progress: Arc<AtomicU64>,
 ) -> laravel::Result<Sealed> {
     let (source, destination, key) = (source.to_owned(), destination.to_owned(), key.clone());
@@ -88,7 +89,7 @@ fn seal_blocking(
     source: &Path,
     destination: &Path,
     key: &FileKey,
-    mut hasher: Sha256,
+    mut hasher: blake3::Hasher,
     progress: &AtomicU64,
 ) -> laravel::Result<Sealed> {
     let mut input = File::open(source)?;
@@ -114,7 +115,7 @@ fn seal_blocking(
         let (batch, out) = (&plain[..length], &mut sealed[..length]);
 
         // One thread hashes the plaintext while the others encrypt copies of it.
-        hasher = std::thread::scope(|scope| -> laravel::Result<Sha256> {
+        hasher = std::thread::scope(|scope| -> laravel::Result<blake3::Hasher> {
             let hashing = scope.spawn(move || {
                 hasher.update(batch);
                 hasher
@@ -162,7 +163,7 @@ fn seal_blocking(
     output.flush()?;
     Ok(Sealed {
         size: total,
-        digest: format!("{:x}", hasher.finalize()),
+        digest: hasher.finalize().to_hex().to_string(),
     })
 }
 

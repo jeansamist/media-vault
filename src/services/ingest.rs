@@ -71,12 +71,15 @@ pub async fn seal(media: &Media, plain: &Path, public_key: &str) -> laravel::Res
 }
 
 /// A digest of the plain file, keyed with the app key: equal files match, but the digest alone
-/// can't be checked against a known file by someone holding only the database.
-fn fingerprint_hasher() -> sha2::Sha256 {
-    use sha2::{Digest, Sha256};
-
+/// can't be checked against a known file by someone holding only the database. BLAKE3 keeps up
+/// with encryption, where SHA-256 would cap sealing at about 100 MB/s on CPUs without SHA
+/// instructions.
+fn fingerprint_hasher() -> blake3::Hasher {
     let key = laravel::config().app.key.clone().unwrap_or_default();
-    Sha256::new_with_prefix(Sha256::digest(key.as_bytes()))
+    blake3::Hasher::new_keyed(&blake3::derive_key(
+        "media-vault 2026 content fingerprint",
+        key.as_bytes(),
+    ))
 }
 
 /// The media already holding this exact file, if any.

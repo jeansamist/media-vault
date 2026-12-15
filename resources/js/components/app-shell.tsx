@@ -7,7 +7,7 @@ import { createContext, useContext, useLayoutEffect, type ReactNode } from 'reac
 
 interface AppShellProps {
     title: string;
-    /** Every folder: the sidebar lists them and the import dialog offers them. */
+    /** Every folder: the sidebar lists them and the import page offers them. */
     folders?: Folder[];
     /** The open folder: highlighted in the sidebar, and where uploads go. */
     currentFolder?: number | null;
@@ -38,7 +38,7 @@ const ShellContext = createContext<Shell>({ openImport: null, setFrame: () => un
 const useShell = () => useContext(ShellContext);
 
 /**
- * A page's part of the frame. The sidebar, header, import dialog and upload tray
+ * A page's part of the frame. The sidebar, header and upload tray
  * live in `AppLayout`, which stays mounted between visits; this tells it what
  * the page is showing and pads the content.
  */

@@ -5,7 +5,8 @@ use laravel::prelude::*;
 use crate::http::handlers::{
     feed, folders, imports, instagram_imports, library, live_updates, media, media_elements, media_files,
     media_locations, media_previews, media_storyboards, media_streams, media_thumbnails, media_views, passwords,
-    probes, profiles, sessions, settings, setup, source_checks, sources, trash, trash_selections, uploads,
+    probe_progress, probes, profiles, sessions, settings, setup, source_checks, sources, trash, trash_selections,
+    uploads,
 };
 use crate::http::middleware::ensure_unlocked;
 
@@ -67,7 +68,9 @@ pub fn routes(route: &mut Router) {
             route.delete("/folders/{folder}", folders::destroy);
 
             route.post("/probes", probes::store).middleware(Timeout::none());
+            route.get("/imports/new", imports::create);
             route.post("/imports", imports::store);
+            route.get("/probe-progress/{token}", probe_progress::show);
 
             route.get("/settings", settings::edit);
             route.put("/settings/profile", profiles::update);

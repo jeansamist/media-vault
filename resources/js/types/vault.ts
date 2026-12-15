@@ -76,6 +76,7 @@ export interface ProbeFormat {
 export interface Probe {
     id: string;
     url: string;
+    strategy: string;
     title: string;
     thumbnail: string | null;
     duration: number | null;

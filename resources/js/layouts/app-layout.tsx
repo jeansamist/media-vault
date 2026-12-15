@@ -2,10 +2,9 @@ import { ShellContext, type Frame, type Shell } from '@/components/app-shell';
 import { AppSidebar } from '@/components/blocks/app-sidebar/app-sidebar';
 import { SiteHeader } from '@/components/blocks/site-header/site-header';
 import { FlashToaster } from '@/components/flash-toaster';
-import { ImportDialog } from '@/components/import-dialog';
 import { UploadProvider, UploadTray } from '@/components/upload-queue';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
 const sameFrame = (a: Frame, b: Frame) =>
@@ -25,14 +24,18 @@ const sameFrame = (a: Frame, b: Frame) =>
 function AppLayout({ children }: { children: ReactNode }) {
     const { props, component } = usePage();
     const [frame, setFrameState] = useState<Frame>({ currentFolder: null });
-    const [importing, setImporting] = useState(false);
     const importsEnabled = Boolean(props.imports_enabled);
 
     const setFrame = useCallback(
         (next: Frame) => setFrameState((current) => (sameFrame(current, next) ? current : next)),
         [],
     );
-    const openImport = useMemo(() => (importsEnabled ? () => setImporting(true) : null), [importsEnabled]);
+    // "Import a link" is a page of its own, opened with the folder you were in.
+    const folder = frame.currentFolder;
+    const openImport = useMemo(
+        () => (importsEnabled ? () => router.visit(folder ? `/imports/new?folder=${folder}` : '/imports/new') : null),
+        [importsEnabled, folder],
+    );
     const shell = useMemo<Shell>(() => ({ openImport, setFrame }), [openImport, setFrame]);
 
     return (
@@ -49,14 +52,6 @@ function AppLayout({ children }: { children: ReactNode }) {
                         <SiteHeader folderId={frame.currentFolder} />
                         {children}
                     </SidebarInset>
-                    {importsEnabled ? (
-                        <ImportDialog
-                            open={importing}
-                            onOpenChange={setImporting}
-                            folders={frame.folders ?? []}
-                            folder={frame.currentFolder}
-                        />
-                    ) : null}
                     {/* The uploads page lists the queue itself. */}
                     <UploadTray hidden={component === 'Uploads/Index'} />
                     <FlashToaster position="bottom-right" />

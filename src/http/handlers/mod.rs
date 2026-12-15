@@ -14,6 +14,7 @@ pub mod media_streams;
 pub mod media_thumbnails;
 pub mod media_views;
 pub mod passwords;
+pub mod probe_progress;
 pub mod probes;
 pub mod profiles;
 pub mod sessions;

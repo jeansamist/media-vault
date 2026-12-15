@@ -179,7 +179,7 @@ async fn add_crawled(item: &Found, file: &Path, folder_id: Option<u64>, public_k
 
 /// A player or stream: reads it for its best video format, then imports it as is.
 async fn import_page(item: &Found, folder_id: Option<u64>) -> laravel::Result<bool> {
-    let Ok(probe) = downloader::probe(&item.url).await? else {
+    let Ok(probe) = downloader::probe(&item.url, None).await? else {
         return Ok(false);
     };
     let Some(format) = probe

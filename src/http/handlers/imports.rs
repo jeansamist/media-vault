@@ -1,4 +1,5 @@
 use laravel::db::Json;
+use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
@@ -23,6 +24,35 @@ pub struct NewImport {
     /// A folder of the owner's choosing; otherwise the site's own folder.
     #[validate(exists(Folder::id))]
     pub folder_id: Option<u64>,
+}
+
+#[laravel::query]
+pub struct ImportPage {
+    /// The folder the owner came from, preselected in the form.
+    pub folder: Option<u64>,
+    /// The import just queued, followed live on the page.
+    pub media: Option<u64>,
+}
+
+/// The import page: paste a link, pick a quality, then follow the import as it lands.
+pub async fn create(Query(page): Query<ImportPage>) -> laravel::Result<Page> {
+    let folders = Folder::query().order_by(Folder::name.asc()).get().await?;
+    let current = match page.media {
+        Some(id) => Media::query().filter(Media::id.eq(id)).first().await?,
+        None => None,
+    };
+    let recent = Media::query()
+        .filter(Media::trashed_at.is_null())
+        .filter(Media::source_url.is_not_null())
+        .order_by(Media::id.desc())
+        .limit(8)
+        .get()
+        .await?;
+
+    Ok(inertia::render(
+        "Imports/Create",
+        props! { folders, current_folder => page.folder, current, recent },
+    ))
 }
 
 /// Downloads the chosen format and imports it into the vault, in the background.
@@ -61,12 +91,10 @@ pub async fn store(Valid(form): Valid<NewImport>) -> laravel::Result<Redirect> {
     })
     .await?;
 
+    let id = media.id;
     ImportMedia { media, format }.dispatch().await?;
 
-    Ok(Redirect::to("/").with(
-        "status",
-        "Importing. It'll be encrypted and ready in your library shortly.",
-    ))
+    Ok(Redirect::to(format!("/imports/new?media={id}")))
 }
 
 /// The host of a page link, like `youtube.com`.

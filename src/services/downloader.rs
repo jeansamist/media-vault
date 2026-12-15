@@ -20,6 +20,8 @@ use crate::services::transfer::{self, Progress};
 pub struct Probe {
     pub id: String,
     pub url: String,
+    /// How the extractor found the video: a site extractor, the page, an embed or a browser.
+    pub strategy: String,
     pub title: String,
     pub thumbnail: Option<String>,
     pub duration: Option<f64>,
@@ -63,10 +65,26 @@ pub fn configured() -> bool {
     present(&vault.extractor) && present(&vault.extractor_python)
 }
 
-/// Reads a page and remembers what it found. `Err` holds a reason fit to show the owner.
-pub async fn probe(url: &str) -> laravel::Result<Result<Probe, String>> {
+/// Reads a page and remembers what it found. `Err` holds a reason fit to show the owner. With a
+/// progress token, each stage the extractor reports can be polled while the owner waits.
+pub async fn probe(url: &str, progress: Option<&str>) -> laravel::Result<Result<Probe, String>> {
     let url = url.trim().to_owned();
-    let found = match extractor::probe(&url, |_| async {}).await {
+    let outcome = extractor::probe(&url, |stage| {
+        let token = progress.map(str::to_owned);
+        async move {
+            if let Some(token) = token
+                && let Err(error) = cache::put(&stage_key(&token), stage, 10.minutes()).await
+            {
+                tracing::debug!(%error, "could not record probe progress");
+            }
+        }
+    })
+    .await;
+    if let Some(token) = progress {
+        let _ = cache::forget(&stage_key(token)).await;
+    }
+
+    let found = match outcome {
         Ok(found) => found,
         Err(error) => match error.downcast_ref::<ExtractorFailed>() {
             Some(failure) => return Ok(Err(failure.0.clone())),
@@ -84,6 +102,7 @@ pub async fn probe(url: &str) -> laravel::Result<Result<Probe, String>> {
     Ok(Ok(Probe {
         id,
         url,
+        strategy: found.strategy,
         title: found.title,
         thumbnail: found.thumbnail,
         duration: found.duration,
@@ -202,8 +221,17 @@ fn stream_ext<'a>(stream: &'a MediaStream, format: &'a MediaFormat) -> &'a str {
     stream.ext.as_deref().unwrap_or(&format.ext)
 }
 
+/// The stage a running probe last reported, if it's still running.
+pub async fn stage(token: &str) -> laravel::Result<Option<String>> {
+    cache::get(&stage_key(token)).await
+}
+
 fn key(id: &str) -> String {
     format!("probes:{id}")
+}
+
+fn stage_key(token: &str) -> String {
+    format!("probe-progress:{token}")
 }
 
 impl From<MediaFormat> for Format {

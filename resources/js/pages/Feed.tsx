@@ -48,25 +48,69 @@ const SEEK_SECONDS = 10;
 /** Two taps closer than this are a double tap. */
 const DOUBLE_TAP_MS = 280;
 
-/** Whether `element` is the one shown full screen, kept in step with the browser. */
+type WebkitDocument = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
+type WebkitElement = HTMLElement & { webkitRequestFullscreen?: () => void };
+
+const shownFullscreen = () =>
+    document.fullscreenElement ?? (document as WebkitDocument).webkitFullscreenElement ?? null;
+
+/**
+ * Whether `element` fills the screen. Uses the browser's full screen where it allows it on an
+ * element; iPhones only allow it on a `<video>`, so there the feed covers the page itself.
+ */
 const useFullscreen = (element: React.RefObject<HTMLElement | null>) => {
-    const [on, setOn] = useState(false);
+    const [native, setNative] = useState(false);
+    const [covering, setCovering] = useState(false);
+
     useEffect(() => {
-        const change = () => setOn(Boolean(element.current) && document.fullscreenElement === element.current);
+        const change = () => setNative(Boolean(element.current) && shownFullscreen() === element.current);
         document.addEventListener('fullscreenchange', change);
-        return () => document.removeEventListener('fullscreenchange', change);
+        document.addEventListener('webkitfullscreenchange', change);
+        return () => {
+            document.removeEventListener('fullscreenchange', change);
+            document.removeEventListener('webkitfullscreenchange', change);
+        };
     }, [element]);
+
+    // Covering the page: no page scroll behind it, and Escape or the back gesture leaves it.
+    useEffect(() => {
+        if (!covering) return;
+        const html = document.documentElement;
+        const previous = html.style.overflow;
+        html.style.overflow = 'hidden';
+        window.history.pushState({ feedCover: true }, '');
+        const back = () => setCovering(false);
+        const escape = (event: KeyboardEvent) => event.key === 'Escape' && setCovering(false);
+        window.addEventListener('popstate', back);
+        window.addEventListener('keydown', escape);
+        return () => {
+            html.style.overflow = previous;
+            window.removeEventListener('popstate', back);
+            window.removeEventListener('keydown', escape);
+            if (window.history.state?.feedCover) window.history.back();
+        };
+    }, [covering]);
 
     // Exiting returns to whatever was full screen before (the feed, when a slide went full screen
     // from inside it).
     const toggle = useCallback(() => {
-        const target = element.current;
+        const target = element.current as WebkitElement | null;
         if (!target) return;
-        if (document.fullscreenElement === target) void document.exitFullscreen();
-        else void target.requestFullscreen?.().catch(() => undefined);
-    }, [element]);
+        if (covering) return setCovering(false);
+        if (shownFullscreen() === target) {
+            if (document.exitFullscreen) void document.exitFullscreen();
+            else (document as WebkitDocument).webkitExitFullscreen?.();
+            return;
+        }
+        if (document.fullscreenEnabled && target.requestFullscreen) {
+            void target.requestFullscreen().catch(() => setCovering(true));
+        } else if (target.webkitRequestFullscreen) {
+            target.webkitRequestFullscreen();
+            window.setTimeout(() => shownFullscreen() !== target && setCovering(true), 300);
+        } else setCovering(true);
+    }, [element, covering]);
 
-    return { on, toggle };
+    return { on: native || covering, covering, toggle };
 };
 
 export default function Feed({ items: initial, kind, folders = [] }: Props) {
@@ -217,14 +261,21 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                 </div>
             </div>
             {items.length ? (
-                <div ref={stage} className={cn('relative mx-auto w-full', fullscreen.on && 'bg-black')}>
+                <div
+                    ref={stage}
+                    className={cn(
+                        'relative mx-auto w-full',
+                        fullscreen.on && 'bg-black',
+                        fullscreen.covering && 'fixed inset-0 z-[60] h-dvh',
+                    )}
+                >
                     {fullscreen.on ? (
                         <Button
                             variant="secondary"
                             size="icon"
                             onClick={fullscreen.toggle}
                             aria-label="Exit full screen"
-                            className="absolute top-4 right-4 z-50 bg-white/15 text-white backdrop-blur hover:bg-white/25"
+                            className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 z-50 bg-white/15 text-white backdrop-blur hover:bg-white/25"
                         >
                             <Minimize2Icon />
                         </Button>
@@ -234,7 +285,7 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                         className={cn(
                             'relative mx-auto w-full snap-y snap-mandatory overflow-y-auto overscroll-contain bg-black [scrollbar-width:none]',
                             fullscreen.on
-                                ? 'h-svh'
+                                ? 'h-dvh'
                                 : 'h-[calc(100svh-9rem)] max-w-[min(100%,calc((100svh-9rem)*9/16+8rem))] rounded-2xl shadow-xl md:h-[calc(100svh-10rem)]',
                         )}
                         aria-label="Feed"

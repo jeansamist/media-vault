@@ -228,7 +228,7 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                         aria-label="Feed"
                     >
                         {items.map((item, index) => (
-                            <FeedItem
+                            <FeedSlide
                                 key={item.id}
                                 media={item}
                                 folder={folders.find((folder) => folder.id === item.folder_id)}
@@ -281,23 +281,21 @@ interface FeedItemProps {
     onToggleMute: () => void;
 }
 
-/** Keeps the slide's place in the scroller, so snapping and the observer still work without its content. */
-const FeedItem = (props: FeedItemProps) =>
-    Math.abs(props.distance) <= MOUNTED_WITHIN ? (
-        <FeedSlide {...props} />
-    ) : (
-        <section
-            data-index={props.index}
-            aria-label={props.media.title}
-            className="h-full w-full snap-start snap-always"
-        />
-    );
-
+/**
+ * One item of the feed. Its section is always there, the same element whether or not its content
+ * is, so the scroller's snapping and the observer that tracks what's on screen never lose it;
+ * only items near the one on screen get their content.
+ */
 const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: FeedItemProps) => {
     const active = distance === 0;
-    /** Neighbours load early so scrolling feels instant. */
-    const near = Math.abs(distance) <= 1;
+    const mounted = Math.abs(distance) <= MOUNTED_WITHIN;
+    /** Neighbours load early so scrolling feels instant; photos are cheap, so two either side. */
+    const near = Math.abs(distance) <= (media.kind === 'video' ? 1 : 2);
     const poster = hasThumbnail(media) ? thumbnailUrl(media) : undefined;
+    const load = useMediaLoad(near);
+    const source = load.url(streamUrl(media));
+    const playing = useRef(active);
+    playing.current = active;
     const video = useRef<HTMLVideoElement>(null);
     const slide = useRef<HTMLElement>(null);
     const [paused, setPaused] = useState(false);
@@ -305,13 +303,41 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
     const taps = useRef<{ at: number; side: 'back' | 'forward' | null; timer?: number }>({ at: 0, side: null });
     const shownAt = useRef<number | null>(null);
 
+    /**
+     * Plays, and when the browser interrupts the start (a new source, data not there yet), tries
+     * again as soon as it can play instead of leaving the play button up. Only a refusal (sound
+     * without a gesture) leaves it paused.
+     */
+    const start = (element: HTMLVideoElement) => {
+        element.play().catch((error: unknown) => {
+            if (error instanceof DOMException && error.name === 'NotAllowedError') {
+                setPaused(true);
+                return;
+            }
+            element.addEventListener(
+                'canplay',
+                () => {
+                    if (playing.current) void element.play().catch(() => setPaused(true));
+                },
+                { once: true },
+            );
+        });
+    };
+
+    // A retry swapped the source: carry on playing.
+    useEffect(() => {
+        const element = video.current;
+        if (element && load.attempt && playing.current) start(element);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [load.attempt]);
+
     // Play when on screen, rewind and stop when scrolled away...
     useEffect(() => {
         const element = video.current;
         if (!element) return;
         if (active) {
             setPaused(false);
-            void element.play().catch(() => setPaused(true));
+            start(element);
         } else {
             element.pause();
             element.currentTime = 0;
@@ -411,155 +437,208 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
         <section
             ref={slide}
             data-index={index}
+            aria-label={media.title}
             className="relative flex h-full w-full snap-start snap-always items-center justify-center overflow-hidden bg-black"
         >
-            {near && poster ? (
-                <img
-                    src={poster}
-                    alt=""
-                    aria-hidden
-                    loading="lazy"
-                    decoding="async"
-                    className="absolute inset-0 size-full scale-110 object-cover opacity-60 blur-2xl"
-                />
-            ) : null}
+            {mounted ? (
+                <>
+                    {near && poster ? (
+                        <img
+                            src={poster}
+                            alt=""
+                            aria-hidden
+                            decoding="async"
+                            className="absolute inset-0 size-full scale-110 object-cover opacity-60 blur-2xl"
+                        />
+                    ) : null}
 
-            {media.kind === 'video' ? (
-                <video
-                    ref={video}
-                    src={near ? streamUrl(media) : undefined}
-                    poster={near ? poster : undefined}
-                    muted={muted}
-                    loop
-                    playsInline
-                    // The next one buffers ahead so it starts the moment it snaps in.
-                    preload={active || distance === 1 ? 'auto' : near ? 'metadata' : 'none'}
-                    className="relative z-10 max-h-full max-w-full object-contain"
-                />
-            ) : near ? (
-                <img
-                    src={streamUrl(media)}
-                    alt={media.title}
-                    decoding="async"
-                    fetchPriority={active ? 'high' : 'low'}
-                    className="relative z-10 max-h-full max-w-full object-contain"
-                />
-            ) : null}
-
-            {media.kind === 'video' ? (
-                // Invisible tap zones: the sides jump on a double tap, the middle only plays and pauses.
-                <div className="absolute inset-0 z-20 grid grid-cols-[1fr_1.2fr_1fr]">
-                    <button type="button" aria-label="Double tap to go back 10 seconds" onClick={() => tap('back')} />
-                    <button type="button" aria-label={paused ? 'Play' : 'Pause'} onClick={() => tap(null)} />
-                    <button
-                        type="button"
-                        aria-label="Double tap to go forward 10 seconds"
-                        onClick={() => tap('forward')}
-                    />
-                </div>
-            ) : null}
-
-            {jump ? (
-                <div
-                    key={jump.key}
-                    aria-hidden
-                    className={cn(
-                        'pointer-events-none absolute inset-y-0 z-20 flex w-2/5 animate-in items-center justify-center bg-white/10 duration-200 fade-in',
-                        jump.side === 'back' ? 'left-0 rounded-r-[50%]' : 'right-0 rounded-l-[50%]',
-                    )}
-                >
-                    <span className="flex flex-col items-center gap-1 text-sm font-semibold text-white">
-                        {jump.side === 'back' ? (
-                            <RotateCcwIcon className="size-7" />
-                        ) : (
-                            <RotateCwIcon className="size-7" />
-                        )}
-                        {jump.side === 'back' ? `−${SEEK_SECONDS}s` : `+${SEEK_SECONDS}s`}
-                    </span>
-                </div>
-            ) : null}
-
-            {media.kind === 'video' && paused ? (
-                <div
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/20"
-                >
-                    <span className="flex size-16 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur">
-                        <PlayIcon className="size-7 translate-x-0.5 fill-current" />
-                    </span>
-                </div>
-            ) : null}
-
-            <div
-                className={cn(
-                    'pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end gap-3 bg-linear-to-t from-black/80 via-black/30 to-transparent p-4 pt-24 text-white',
-                    media.kind === 'video' && 'pb-7',
-                )}
-            >
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <Link
-                        href={`/media/${media.id}`}
-                        prefetch
-                        className="pointer-events-auto line-clamp-2 self-start font-medium text-balance hover:underline"
-                    >
-                        {media.title}
-                    </Link>
-                    {media.tags.length ? (
-                        <div className="flex flex-wrap gap-1">
-                            {media.tags.slice(0, 5).map((tag) => (
-                                <span key={tag} className="text-xs text-white/80">
-                                    #{tag}
-                                </span>
-                            ))}
+                    {media.kind === 'video' ? (
+                        <video
+                            ref={video}
+                            src={near ? source : undefined}
+                            poster={near ? poster : undefined}
+                            muted={muted}
+                            loop
+                            playsInline
+                            // The next one buffers ahead so it starts the moment it snaps in.
+                            preload={active || distance === 1 ? 'auto' : near ? 'metadata' : 'none'}
+                            onLoadStart={load.loading}
+                            onWaiting={load.loading}
+                            onCanPlay={load.ready}
+                            onPlaying={load.ready}
+                            onLoadedMetadata={(event) => load.resume(event.currentTarget)}
+                            onError={(event) => load.failed(event.currentTarget)}
+                            className="relative z-10 max-h-full max-w-full object-contain"
+                        />
+                    ) : near ? (
+                        <div className="relative z-10 grid size-full place-items-center">
+                            {/* The thumbnail at once, sharp, while the full photo arrives over it. */}
+                            {poster && load.status !== 'ready' ? (
+                                <img
+                                    src={poster}
+                                    alt=""
+                                    aria-hidden
+                                    className="col-start-1 row-start-1 max-h-full max-w-full object-contain"
+                                />
+                            ) : null}
+                            <img
+                                key={source}
+                                src={source}
+                                alt={media.title}
+                                decoding="async"
+                                fetchPriority={active ? 'high' : 'low'}
+                                onLoad={load.ready}
+                                onError={() => load.failed(null)}
+                                className={cn(
+                                    'col-start-1 row-start-1 max-h-full max-w-full object-contain transition-opacity duration-300',
+                                    load.status === 'ready' ? 'opacity-100' : 'opacity-0',
+                                )}
+                            />
                         </div>
                     ) : null}
-                </div>
-                <div className="pointer-events-auto flex flex-col items-center gap-2">
+
+                    {active && load.slow ? (
+                        <div
+                            aria-hidden
+                            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+                        >
+                            <span className="flex size-14 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur">
+                                <Spinner className="size-6" />
+                            </span>
+                        </div>
+                    ) : null}
+
+                    {load.status === 'failed' ? (
+                        <button
+                            type="button"
+                            onClick={load.retry}
+                            className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/50 text-sm text-white"
+                        >
+                            <RotateCwIcon className="size-6" />
+                            Couldn’t load this. Tap to retry.
+                        </button>
+                    ) : null}
+
                     {media.kind === 'video' ? (
+                        // Invisible tap zones: the sides jump on a double tap, the middle only plays and pauses.
+                        <div className="absolute inset-0 z-20 grid grid-cols-[1fr_1.2fr_1fr]">
+                            <button
+                                type="button"
+                                aria-label="Double tap to go back 10 seconds"
+                                onClick={() => tap('back')}
+                            />
+                            <button type="button" aria-label={paused ? 'Play' : 'Pause'} onClick={() => tap(null)} />
+                            <button
+                                type="button"
+                                aria-label="Double tap to go forward 10 seconds"
+                                onClick={() => tap('forward')}
+                            />
+                        </div>
+                    ) : null}
+
+                    {jump ? (
+                        <div
+                            key={jump.key}
+                            aria-hidden
+                            className={cn(
+                                'pointer-events-none absolute inset-y-0 z-20 flex w-2/5 animate-in items-center justify-center bg-white/10 duration-200 fade-in',
+                                jump.side === 'back' ? 'left-0 rounded-r-[50%]' : 'right-0 rounded-l-[50%]',
+                            )}
+                        >
+                            <span className="flex flex-col items-center gap-1 text-sm font-semibold text-white">
+                                {jump.side === 'back' ? (
+                                    <RotateCcwIcon className="size-7" />
+                                ) : (
+                                    <RotateCwIcon className="size-7" />
+                                )}
+                                {jump.side === 'back' ? `−${SEEK_SECONDS}s` : `+${SEEK_SECONDS}s`}
+                            </span>
+                        </div>
+                    ) : null}
+
+                    {media.kind === 'video' && paused ? (
+                        <div
+                            aria-hidden
+                            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/20"
+                        >
+                            <span className="flex size-16 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur">
+                                <PlayIcon className="size-7 translate-x-0.5 fill-current" />
+                            </span>
+                        </div>
+                    ) : null}
+
+                    <div
+                        className={cn(
+                            'pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end gap-3 bg-linear-to-t from-black/80 via-black/30 to-transparent p-4 pt-24 text-white',
+                            media.kind === 'video' && 'pb-7',
+                        )}
+                    >
+                        <div className="flex min-w-0 flex-1 flex-col gap-2">
+                            <Link
+                                href={`/media/${media.id}`}
+                                prefetch
+                                className="pointer-events-auto line-clamp-2 self-start font-medium text-balance hover:underline"
+                            >
+                                {media.title}
+                            </Link>
+                            {media.tags.length ? (
+                                <div className="flex flex-wrap gap-1">
+                                    {media.tags.slice(0, 5).map((tag) => (
+                                        <span key={tag} className="text-xs text-white/80">
+                                            #{tag}
+                                        </span>
+                                    ))}
+                                </div>
+                            ) : null}
+                        </div>
+                        <div className="pointer-events-auto flex flex-col items-center gap-2">
+                            {media.kind === 'video' ? (
+                                <Button
+                                    variant="secondary"
+                                    size="icon"
+                                    className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
+                                    aria-label={muted ? 'Turn sound on' : 'Mute'}
+                                    onClick={onToggleMute}
+                                >
+                                    {muted ? <VolumeXIcon /> : <Volume2Icon />}
+                                </Button>
+                            ) : null}
+                            <Button
+                                variant="secondary"
+                                size="icon"
+                                className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
+                                aria-label={slideFullscreen.on ? 'Exit full screen' : 'Full screen'}
+                                onClick={toggleFullscreen}
+                            >
+                                {slideFullscreen.on ? <Minimize2Icon /> : <ExpandIcon />}
+                            </Button>
+                        </div>
+                    </div>
+
+                    {media.kind === 'video' && near ? <Timeline video={video} active={active} /> : null}
+
+                    {slideFullscreen.on ? (
                         <Button
                             variant="secondary"
                             size="icon"
-                            className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
-                            aria-label={muted ? 'Turn sound on' : 'Mute'}
-                            onClick={onToggleMute}
+                            onClick={toggleFullscreen}
+                            aria-label="Exit full screen"
+                            className="absolute top-4 right-4 z-50 bg-white/15 text-white backdrop-blur hover:bg-white/25"
                         >
-                            {muted ? <VolumeXIcon /> : <Volume2Icon />}
+                            <Minimize2Icon />
                         </Button>
                     ) : null}
-                    <Button
-                        variant="secondary"
-                        size="icon"
-                        className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
-                        aria-label={slideFullscreen.on ? 'Exit full screen' : 'Full screen'}
-                        onClick={toggleFullscreen}
-                    >
-                        {slideFullscreen.on ? <Minimize2Icon /> : <ExpandIcon />}
-                    </Button>
-                </div>
-            </div>
 
-            {media.kind === 'video' && near ? <Timeline video={video} active={active} /> : null}
-
-            {slideFullscreen.on ? (
-                <Button
-                    variant="secondary"
-                    size="icon"
-                    onClick={toggleFullscreen}
-                    aria-label="Exit full screen"
-                    className="absolute top-4 right-4 z-50 bg-white/15 text-white backdrop-blur hover:bg-white/25"
-                >
-                    <Minimize2Icon />
-                </Button>
-            ) : null}
-
-            {folder ? (
-                <Badge
-                    variant="secondary"
-                    className="absolute top-4 left-4 z-30 h-7 gap-1.5 bg-black/40 px-2.5 text-white backdrop-blur hover:bg-black/60"
-                    render={<Link href={`/?folder=${folder.id}`} prefetch />}
-                >
-                    <FolderIcon /> {folder.name}
-                </Badge>
+                    {folder ? (
+                        <Badge
+                            variant="secondary"
+                            className="absolute top-4 left-4 z-30 h-7 gap-1.5 bg-black/40 px-2.5 text-white backdrop-blur hover:bg-black/60"
+                            render={<Link href={`/?folder=${folder.id}`} prefetch />}
+                        >
+                            <FolderIcon /> {folder.name}
+                        </Badge>
+                    ) : null}
+                </>
             ) : null}
         </section>
     );
@@ -651,4 +730,73 @@ const Timeline = ({ video, active }: { video: React.RefObject<HTMLVideoElement |
             </div>
         </div>
     );
+};
+
+/** How many times a failed video or photo is fetched again before asking you to retry. */
+const RETRIES = 3;
+
+/**
+ * Loading state of one slide's media: whether it's ready, slow (a spinner is worth showing) or
+ * failed, with automatic retries that back off, and the spot to resume a video at.
+ */
+const useMediaLoad = (near: boolean) => {
+    const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+    const [attempt, setAttempt] = useState(0);
+    const [slow, setSlow] = useState(false);
+    const resumeAt = useRef(0);
+    const timer = useRef<number | undefined>(undefined);
+
+    // Coming back into reach starts fresh.
+    useEffect(() => {
+        if (!near) return;
+        setStatus('loading');
+        setAttempt(0);
+    }, [near]);
+
+    // A spinner only when loading takes a moment, so quick loads don't flash one.
+    useEffect(() => {
+        if (status !== 'loading') {
+            setSlow(false);
+            return;
+        }
+        const wait = window.setTimeout(() => setSlow(true), 450);
+        return () => window.clearTimeout(wait);
+    }, [status, attempt]);
+
+    useEffect(() => () => window.clearTimeout(timer.current), []);
+
+    const loading = useCallback(() => setStatus((current) => (current === 'failed' ? current : 'loading')), []);
+    const ready = useCallback(() => setStatus('ready'), []);
+
+    const failed = useCallback(
+        (element: HTMLVideoElement | null) => {
+            if (element && element.currentTime > 0) resumeAt.current = element.currentTime;
+            if (attempt >= RETRIES) {
+                setStatus('failed');
+                return;
+            }
+            setStatus('loading');
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => setAttempt((value) => value + 1), 800 * 2 ** attempt);
+        },
+        [attempt],
+    );
+
+    const retry = useCallback(() => {
+        setStatus('loading');
+        setAttempt((value) => value + 1);
+    }, []);
+
+    /** After a retry, a video picks up where it stopped. */
+    const resume = useCallback((element: HTMLVideoElement) => {
+        if (resumeAt.current > 0) {
+            element.currentTime = resumeAt.current;
+            resumeAt.current = 0;
+        }
+    }, []);
+
+    /** A retry asks again with a fresh address, so nothing half-cached is reused. */
+    const url = (base: string) => (attempt ? `${base}${base.includes('?') ? '&' : '?'}retry=${attempt}` : base);
+
+    return { status, slow, attempt, loading, ready, failed, retry, resume, url };
 };

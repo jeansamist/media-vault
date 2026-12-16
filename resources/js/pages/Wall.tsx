@@ -6,7 +6,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { AppLayout } from '@/layouts/app-layout';
 import { formatDuration } from '@/lib/format';
-import { hasThumbnail, streamUrl, thumbnailUrl } from '@/lib/media';
+import { hasElements, hasThumbnail, previewUrl, streamUrl, thumbnailUrl } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import type { Folder, Media } from '@/types/vault';
 import { Link, router } from '@inertiajs/react';
@@ -130,7 +130,7 @@ export default function Wall({ media, folders, filters }: Props) {
                 title="Mosaic wall"
                 description={
                     media.length
-                        ? `${media.length} videos, muted, ${size} at a time. Click one to watch it with sound.`
+                        ? `${media.length} videos as short muted previews, ${size} at a time. Click one to watch it with sound.`
                         : 'Many videos at once, for skimming fast.'
                 }
                 actions={
@@ -164,15 +164,17 @@ export default function Wall({ media, folders, filters }: Props) {
                             <ToggleGroupItem value="9">9</ToggleGroupItem>
                             <ToggleGroupItem value="16">16</ToggleGroupItem>
                         </ToggleGroup>
-                        <Button
-                            size="sm"
-                            variant={skim ? 'secondary' : 'outline'}
-                            aria-pressed={skim}
-                            onClick={() => setSkim((current) => !current)}
-                            title="Jump ahead every few seconds (S)"
-                        >
-                            <FastForwardIcon data-icon="inline-start" /> Skim
-                        </Button>
+                        {media.some((item) => !hasElements(item)) ? (
+                            <Button
+                                size="sm"
+                                variant={skim ? 'secondary' : 'outline'}
+                                aria-pressed={skim}
+                                onClick={() => setSkim((current) => !current)}
+                                title="Jump ahead every few seconds (S)"
+                            >
+                                <FastForwardIcon data-icon="inline-start" /> Skim
+                            </Button>
+                        ) : null}
                         <Button size="sm" variant="outline" onClick={reshuffle}>
                             <ShuffleIcon data-icon="inline-start" /> Shuffle
                         </Button>
@@ -223,7 +225,13 @@ export default function Wall({ media, folders, filters }: Props) {
     );
 }
 
-/** One muted video on the wall, starting somewhere in its middle. */
+/**
+ * What a tile plays: the short hover preview the vault already cut; an older animated-image
+ * preview; or, with no preview at all, the video itself from somewhere in its middle.
+ */
+type Source = 'preview' | 'image' | 'stream' | 'none';
+
+/** One muted loop on the wall. */
 const Tile = ({
     media,
     skim,
@@ -239,7 +247,7 @@ const Tile = ({
 }) => {
     const video = useRef<HTMLVideoElement>(null);
     const [playing, setPlaying] = useState(false);
-    const [failed, setFailed] = useState(false);
+    const [source, setSource] = useState<Source>(() => (hasElements(media) ? 'preview' : 'stream'));
 
     useEffect(() => {
         const element = video.current;
@@ -249,7 +257,7 @@ const Tile = ({
     }, [paused]);
 
     useEffect(() => {
-        if (!skim || paused) return;
+        if (!skim || paused || source !== 'stream') return;
         const timer = window.setInterval(
             () => {
                 const element = video.current;
@@ -260,7 +268,7 @@ const Tile = ({
             SKIM_EVERY_MS + Math.random() * 1500,
         );
         return () => window.clearInterval(timer);
-    }, [skim, paused]);
+    }, [skim, paused, source]);
 
     const length = formatDuration(media.duration);
 
@@ -269,24 +277,38 @@ const Tile = ({
             {hasThumbnail(media) && !playing ? (
                 <img src={thumbnailUrl(media)} alt="" className="absolute inset-0 size-full object-cover" />
             ) : null}
-            {!failed ? (
+            {source === 'image' ? (
+                <img
+                    src={previewUrl(media)}
+                    alt=""
+                    decoding="async"
+                    onLoad={() => setPlaying(true)}
+                    onError={() => setSource('stream')}
+                    className={cn(
+                        'absolute inset-0 size-full object-cover transition-opacity duration-300',
+                        playing ? 'opacity-100' : 'opacity-0',
+                    )}
+                />
+            ) : null}
+            {source === 'preview' || source === 'stream' ? (
                 <video
+                    key={source}
                     ref={video}
-                    src={streamUrl(media)}
+                    src={source === 'preview' ? previewUrl(media) : streamUrl(media)}
                     muted
                     loop
                     autoPlay
                     playsInline
                     disablePictureInPicture
-                    preload="metadata"
+                    preload={source === 'preview' ? 'auto' : 'metadata'}
                     onLoadedMetadata={(event) => {
                         const element = event.currentTarget;
-                        if (Number.isFinite(element.duration) && element.duration > 20) {
+                        if (source === 'stream' && Number.isFinite(element.duration) && element.duration > 20) {
                             element.currentTime = element.duration * (0.1 + Math.random() * 0.4);
                         }
                     }}
                     onPlaying={() => setPlaying(true)}
-                    onError={() => setFailed(true)}
+                    onError={() => setSource(source === 'preview' ? 'image' : 'none')}
                     className={cn(
                         'absolute inset-0 size-full object-cover transition-opacity duration-300',
                         playing ? 'opacity-100' : 'opacity-0',

@@ -16,7 +16,6 @@ import {
     FilmIcon,
     FolderIcon,
     ImageIcon,
-    Maximize2Icon,
     Minimize2Icon,
     PlayIcon,
     RotateCcwIcon,
@@ -197,11 +196,6 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                             </TabsTrigger>
                         </TabsList>
                     </Tabs>
-                    {items.length ? (
-                        <Button variant="outline" size="sm" onClick={fullscreen.toggle}>
-                            <Maximize2Icon data-icon="inline-start" /> Full screen
-                        </Button>
-                    ) : null}
                 </div>
             </div>
             {items.length ? (

@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 
 use crate::jobs::ProcessUpload;
-use crate::models::{Folder, Media, MediaKind, MediaStatus, User, clean_tags};
+use crate::models::{Folder, Media, MediaKind, MediaStatus, Moment, User, clean_tags};
 use crate::services::ingest::{self, mime_for_extension};
 use crate::services::recommender::Catalog;
 use crate::support::keyring;
@@ -104,6 +104,11 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
     let folders = Folder::query().order_by(Folder::name.asc()).get().await?;
     let (before, after) = (neighbours(&media, true).await?, neighbours(&media, false).await?);
     let (previous, next) = (before.first().cloned(), after.first().cloned());
+    let moments = Moment::query()
+        .filter(Moment::media_id.eq(media.id))
+        .order_by(Moment::start_time.asc())
+        .get()
+        .await?;
 
     // Stepping through photos asks for just the photo; the suggestions stay as they were.
     let id = media.id;
@@ -111,7 +116,7 @@ pub async fn show(session: Session, media: Media) -> laravel::Result<Page> {
 
     Ok(inertia::render(
         "Media/Show",
-        props! { media, related => related, trail, folders, previous, next, before, after },
+        props! { media, related => related, trail, folders, previous, next, before, after, moments },
     ))
 }
 

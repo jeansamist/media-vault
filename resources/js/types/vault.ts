@@ -110,3 +110,14 @@ export interface InstagramImport {
     error: string | null;
     created_at: string;
 }
+
+/** A stretch of a video saved to replay on a loop. */
+export interface Moment {
+    id: number;
+    media_id: number;
+    start_time: number;
+    end_time: number;
+    title: string;
+    created_at: string;
+    updated_at: string;
+}

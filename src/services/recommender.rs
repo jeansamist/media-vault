@@ -171,6 +171,64 @@ impl Catalog {
             .collect()
     }
 
+    /// Groups of items that look the same: the same shot re-imported, re-encoded or trimmed.
+    /// Each group starts with the copy worth keeping (sharpest, then largest).
+    pub fn duplicates(&self, threshold: f32) -> Vec<Vec<Media>> {
+        let mut parent: Vec<usize> = (0..self.items.len()).collect();
+        fn root(parent: &mut [usize], mut at: usize) -> usize {
+            while parent[at] != at {
+                parent[at] = parent[parent[at]];
+                at = parent[at];
+            }
+            at
+        }
+
+        let looks: Vec<(usize, &Item)> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.embedding.is_some())
+            .collect();
+        for (i, &(a, first)) in looks.iter().enumerate() {
+            for &(b, second) in &looks[i + 1..] {
+                if first.media.kind != second.media.kind {
+                    continue;
+                }
+                if let (Some(x), Some(y)) = (first.media.duration, second.media.duration)
+                    && x.min(y) < x.max(y) * 0.5
+                {
+                    continue;
+                }
+                let (Some(x), Some(y)) = (&first.embedding, &second.embedding) else {
+                    continue;
+                };
+                if dot(x, y) >= threshold {
+                    let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                    if ra != rb {
+                        parent[rb] = ra;
+                    }
+                }
+            }
+        }
+
+        let mut groups: HashMap<usize, Vec<Media>> = HashMap::new();
+        for position in 0..self.items.len() {
+            let at = root(&mut parent, position);
+            groups.entry(at).or_default().push(self.items[position].media.clone());
+        }
+        let mut groups: Vec<Vec<Media>> = groups.into_values().filter(|group| group.len() > 1).collect();
+        for group in &mut groups {
+            group.sort_by_key(|media| {
+                std::cmp::Reverse((
+                    u64::from(media.width.unwrap_or(0)) * u64::from(media.height.unwrap_or(0)),
+                    media.size,
+                ))
+            });
+        }
+        groups.sort_by_key(|group| std::cmp::Reverse(group.iter().map(|media| media.size).sum::<u64>()));
+        groups
+    }
+
     /// The vertical feed: fresh things the owner is likely to enjoy, a different lineup each
     /// time, without items already shown in this scroll.
     pub fn feed(&self, views: &[MediaView], kinds: &[MediaKind], exclude: &[u64], limit: usize) -> Vec<Media> {

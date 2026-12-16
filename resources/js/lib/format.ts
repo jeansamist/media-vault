@@ -34,3 +34,14 @@ export function percentOf(done: number, total: number | null): number | null {
     if (!total || total <= 0) return null;
     return Math.min(100, (done / total) * 100);
 }
+
+/** A position in a video, `0:00` included, to the tenth when it's short. */
+export function formatClock(seconds: number, tenths = false): string {
+    const safe = Math.max(0, seconds || 0);
+    const whole = Math.floor(safe);
+    const h = Math.floor(whole / 3600);
+    const m = Math.floor((whole % 3600) / 60);
+    const s = String(whole % 60).padStart(2, '0');
+    const tail = tenths ? `.${Math.floor((safe - whole) * 10)}` : '';
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}${tail}` : `${m}:${s}${tail}`;
+}

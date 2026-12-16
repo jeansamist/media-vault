@@ -3,10 +3,10 @@ use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    feed, folders, imports, instagram_imports, library, live_updates, media, media_elements, media_files,
-    media_locations, media_previews, media_storyboards, media_streams, media_thumbnails, media_views, passwords,
-    probe_progress, probes, profiles, sessions, settings, setup, source_checks, sources, trash, trash_selections,
-    uploads,
+    cleanup, feed, folders, imports, instagram_imports, kept_items, library, live_updates, media, media_elements,
+    media_files, media_locations, media_previews, media_storyboards, media_streams, media_thumbnails, media_views,
+    moments, passwords, probe_progress, probes, profiles, sessions, settings, setup, source_checks, sources, trash,
+    trash_selections, uploads, wall,
 };
 use crate::http::middleware::ensure_unlocked;
 
@@ -52,6 +52,13 @@ pub fn routes(route: &mut Router) {
             route.get("/media/{media}/storyboard", media_storyboards::image);
             route.put("/media/{media}/location", media_locations::update);
             route.post("/media/{media}/views", media_views::store);
+
+            route.post("/media/{media}/moments", moments::store);
+            route.get("/moments", moments::index);
+            route.delete("/moments/{moment}", moments::destroy);
+            route.get("/wall", wall::index);
+            route.get("/clean", cleanup::index);
+            route.post("/clean/kept", kept_items::store);
 
             route.get("/feed", feed::index);
             route.get("/feed/more", feed::more);

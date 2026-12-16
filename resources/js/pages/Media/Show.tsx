@@ -6,6 +6,7 @@ import { MoveForm } from '@/components/forms/move.form';
 import { JustifiedGallery } from '@/components/blocks/gallery/media-bento';
 import { MediaThumb } from '@/components/media-thumb';
 import { VaultPlayer } from '@/components/vault-player';
+import { MomentsBar } from '@/components/moments-bar';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -31,7 +32,7 @@ import { formatBytes, formatDuration } from '@/lib/format';
 import { KIND_ICONS, fileUrl, hasThumbnail, hostOf, recordView, streamUrl, thumbnailUrl } from '@/lib/media';
 import { relativeTime } from '@/lib/time';
 import { useLiveReload } from '@/hooks/use-live-reload';
-import type { Folder, Media } from '@/types/vault';
+import type { Folder, Media, Moment } from '@/types/vault';
 import { cn } from '@/lib/utils';
 import { Link, router } from '@inertiajs/react';
 import {
@@ -59,6 +60,8 @@ interface Props {
     /** Up to 10 items on each side, nearest first, loaded ahead of time. */
     before?: Media[];
     after?: Media[];
+    /** Saved loops of this video. */
+    moments?: Moment[];
 }
 
 export default function Show({
@@ -70,6 +73,7 @@ export default function Show({
     next = null,
     before = [],
     after = [],
+    moments = [],
 }: Props) {
     useLookahead(before, after);
     const [editing, setEditing] = useState(false);
@@ -171,6 +175,9 @@ export default function Show({
                 <SwipeStage media={media} previous={previous} next={next}>
                     <Viewer media={media} previous={previous?.id ?? null} next={next?.id ?? null} />
                 </SwipeStage>
+                {media.kind === 'video' && media.status === 'ready' ? (
+                    <MomentsBar media={media} moments={moments} video={mainVideo} />
+                ) : null}
                 {before.length || after.length ? <Filmstrip media={media} before={before} after={after} /> : null}
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -278,11 +285,18 @@ const KIND_NAMES: Record<Media['kind'], string> = {
     file: 'File',
 };
 
+/** The video the media page is playing, for the moment controls. */
+const mainVideo = () => document.querySelector<HTMLVideoElement>('[data-main-player] video');
+
 /** The right way to show each kind: a player, the picture, an audio bar, a PDF, or a download. */
 const Viewer = ({ media, previous, next }: { media: Media; previous: number | null; next: number | null }) => {
     switch (media.kind) {
         case 'video':
-            return <VaultPlayer media={media} autoPlay className="aspect-video rounded-2xl" />;
+            return (
+                <div data-main-player className="contents">
+                    <VaultPlayer media={media} autoPlay className="aspect-video rounded-2xl" />
+                </div>
+            );
         case 'image':
             return <ImageViewer media={media} previous={previous} next={next} />;
         case 'audio':

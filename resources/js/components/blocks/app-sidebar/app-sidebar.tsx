@@ -14,7 +14,18 @@ import {
 } from '@/components/ui/sidebar';
 import type { Folder } from '@/types/vault';
 import { Link, usePage } from '@inertiajs/react';
-import { CameraIcon, LibraryIcon, Link2Icon, RadarIcon, ShieldCheckIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
+import {
+    BrushCleaningIcon,
+    CameraIcon,
+    LayoutGridIcon,
+    LibraryIcon,
+    Link2Icon,
+    RadarIcon,
+    RepeatIcon,
+    ShieldCheckIcon,
+    SparklesIcon,
+    Trash2Icon,
+} from 'lucide-react';
 
 interface AppSidebarProps {
     folders?: Folder[];
@@ -32,6 +43,9 @@ const AppSidebar = ({ folders, currentFolder, storage, onImport }: AppSidebarPro
     const browse: NavItem[] = [
         { title: 'Library', href: '/', icon: LibraryIcon, active: path === '/' && !currentFolder },
         { title: 'For you', href: '/feed', icon: SparklesIcon, active: path.startsWith('/feed') },
+        { title: 'Mosaic wall', href: '/wall', icon: LayoutGridIcon, active: path.startsWith('/wall') },
+        { title: 'Moments', href: '/moments', icon: RepeatIcon, active: path.startsWith('/moments') },
+        { title: 'Clean up', href: '/clean', icon: BrushCleaningIcon, active: path.startsWith('/clean') },
         { title: 'Trash', href: '/trash', icon: Trash2Icon, active: path.startsWith('/trash') },
     ];
 

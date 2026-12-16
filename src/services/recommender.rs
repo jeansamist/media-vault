@@ -1,17 +1,20 @@
-//! Recommendations, computed locally from four signals:
+//! Recommendations, computed locally.
 //!
-//! 1. Visual similarity: cosine similarity of CLIP embeddings of each item's frames or image.
-//! 2. Tags and place: TF-IDF weighted tag overlap (rare shared tags count more than common
-//!    ones), plus a nudge for the same folder and the same kind of media.
-//! 3. Behaviour: every view becomes a weight (finished > half-watched > skipped, fading over
-//!    two weeks), and an item's affinity is its weighted similarity to what was viewed.
-//! 4. Freshness and variety: new items get a boost, items seen recently drop, and the final
-//!    order uses maximal marginal relevance so near-duplicates don't line up back to back.
+//! - **Similarity** between two items mixes their CLIP embeddings (how they look), TF-IDF
+//!   weighted tags (rare shared tags count more than common ones), the folder and the kind.
+//! - **The feed** builds a taste profile from what was watched (finished pulls hard, skipped
+//!   pushes away, both fading over three weeks) and scores every item against it once. Then it
+//!   leans on freshness: never-seen items first, anything seen in the last day held back, seen
+//!   items coming back slowly, newly added ones boosted. Every third slot is a discovery pick that
+//!   ignores taste, and a little per-request randomness makes each visit a different lineup.
+//!   Maximal marginal relevance keeps near-duplicates from lining up back to back.
 //!
 //! Embeddings are decrypted with the unlocked key and cached only in memory.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
+
+use rand_core::{OsRng, RngCore};
 
 use crate::models::{Media, MediaKind, MediaStatus, MediaView};
 use crate::services::crypto::VaultSecret;
@@ -24,12 +27,19 @@ pub fn forget() {
     EMBEDDINGS.lock().expect("embeddings").clear();
 }
 
+/// How long a view keeps shaping taste: its weight halves about every two weeks.
+const TASTE_DAYS: f32 = 21.0;
+/// Anything seen more recently than this stays out of the feed while there's something else.
+const RESTING_DAYS: f32 = 1.0;
+/// Every this many slots, one goes to discovery: unseen or new, whatever the taste.
+const DISCOVERY_EVERY: usize = 3;
+
 /// What the recommender knows about one item.
 struct Item {
     media: Media,
     embedding: Option<Arc<Vec<f32>>>,
-    tags: Vec<(String, f32)>,
-    norm: f32,
+    /// Tag ids with their TF-IDF weights, sorted by id, normalised to length 1.
+    tags: Vec<(u32, f32)>,
     age_days: f32,
 }
 
@@ -37,6 +47,22 @@ struct Item {
 pub struct Catalog {
     items: Vec<Item>,
     index: HashMap<u64, usize>,
+}
+
+/// What the owner's views say about their taste.
+struct Taste {
+    /// The weighted mean look of what they enjoyed, minus some of what they skipped.
+    embedding: Option<Vec<f32>>,
+    tags: HashMap<u32, f32>,
+    tag_norm: f32,
+    folders: HashMap<u64, f32>,
+}
+
+/// Per item: when it was last seen and how often, recently.
+#[derive(Default, Clone, Copy)]
+struct Seen {
+    days_ago: f32,
+    times: f32,
 }
 
 impl Catalog {
@@ -49,34 +75,41 @@ impl Catalog {
             .await?;
         let now = laravel::now().timestamp().as_second();
 
-        let mut document_frequency: HashMap<&str, f32> = HashMap::new();
+        let mut ids: HashMap<String, u32> = HashMap::new();
+        let mut frequency: Vec<f32> = Vec::new();
         for item in &media {
             for tag in item.tags.iter() {
-                *document_frequency.entry(tag.as_str()).or_default() += 1.0;
+                let next = ids.len() as u32;
+                let id = *ids.entry(tag.clone()).or_insert(next);
+                if id as usize == frequency.len() {
+                    frequency.push(0.0);
+                }
+                frequency[id as usize] += 1.0;
             }
         }
         let total = media.len().max(1) as f32;
-        let idf: HashMap<String, f32> = document_frequency
-            .into_iter()
-            .map(|(tag, frequency)| (tag.to_owned(), (1.0 + total / frequency).ln()))
-            .collect();
 
         let mut items = Vec::with_capacity(media.len());
         for media in media {
             let embedding = embedding(secret, &media).await;
-            let tags: Vec<(String, f32)> = media
+            let mut tags: Vec<(u32, f32)> = media
                 .tags
                 .iter()
-                .map(|tag| (tag.clone(), idf.get(tag).copied().unwrap_or(1.0)))
+                .filter_map(|tag| ids.get(tag))
+                .map(|&id| (id, (1.0 + total / frequency[id as usize]).ln()))
                 .collect();
+            tags.sort_unstable_by_key(|(id, _)| *id);
+            tags.dedup_by_key(|(id, _)| *id);
             let norm = tags.iter().map(|(_, weight)| weight * weight).sum::<f32>().sqrt();
+            if norm > 0.0 {
+                tags.iter_mut().for_each(|(_, weight)| *weight /= norm);
+            }
             let age_days = ((now - media.created_at.as_second()).max(0) as f32) / 86_400.0;
 
             items.push(Item {
                 media,
                 embedding,
                 tags,
-                norm,
                 age_days,
             });
         }
@@ -96,19 +129,10 @@ impl Catalog {
         let mut weight = 0.0;
 
         if let (Some(x), Some(y)) = (&a.embedding, &b.embedding) {
-            // CLIP cosines between unrelated images sit around 0.4-0.5, so stretch the useful range...
-            let cosine: f32 = x.iter().zip(y.iter()).map(|(x, y)| x * y).sum();
-            score += 0.55 * ((cosine - 0.45) / 0.5).clamp(0.0, 1.0);
+            score += 0.55 * look(dot(x, y));
             weight += 0.55;
         }
-        if a.norm > 0.0 && b.norm > 0.0 {
-            let dot: f32 = a
-                .tags
-                .iter()
-                .filter_map(|(tag, x)| b.tags.iter().find(|(other, _)| other == tag).map(|(_, y)| x * y))
-                .sum();
-            score += 0.30 * dot / (a.norm * b.norm);
-        }
+        score += 0.30 * tag_overlap(&a.tags, &b.tags);
         weight += 0.30;
         if a.media.folder_id.is_some() && a.media.folder_id == b.media.folder_id {
             score += 0.10;
@@ -140,74 +164,209 @@ impl Catalog {
             })
             .collect();
 
-        self.diversify(candidates, limit, 0.8)
+        let picked = self.diversify(candidates, limit, 0.8);
+        picked
+            .into_iter()
+            .map(|position| self.items[position].media.clone())
+            .collect()
     }
 
-    /// The vertical feed: what the owner is likely to enjoy, freshest first among equals,
-    /// without items already seen in this scroll.
+    /// The vertical feed: fresh things the owner is likely to enjoy, a different lineup each
+    /// time, without items already shown in this scroll.
     pub fn feed(&self, views: &[MediaView], kinds: &[MediaKind], exclude: &[u64], limit: usize) -> Vec<Media> {
-        let now = laravel::now().timestamp().as_second();
-        let mut engagement: HashMap<usize, f32> = HashMap::new();
-        let mut last_seen: HashMap<usize, f32> = HashMap::new();
+        let mut random = Random::new();
+        let (taste, seen) = self.taste(views);
+        let exclude: HashSet<u64> = exclude.iter().copied().collect();
 
-        for view in views {
-            let Some(&position) = self.index.get(&view.media_id) else {
-                continue;
-            };
-            let age_days = ((now - view.created_at.as_second()).max(0) as f32) / 86_400.0;
-            let completion = match view.duration.filter(|duration| *duration > 0.0) {
-                Some(duration) => (view.seconds / duration).clamp(0.0, 1.0) as f32,
-                // Images have no length: a few seconds of looking is full attention...
-                None => (view.seconds / 4.0).clamp(0.0, 1.0) as f32,
-            };
-            let signal = if view.skipped || view.seconds < 1.5 {
-                -0.5
-            } else {
-                0.25 + completion
-            };
-
-            *engagement.entry(position).or_default() += signal * (-age_days / 14.0).exp();
-            let seen = last_seen.entry(position).or_insert(f32::MAX);
-            *seen = seen.min(age_days);
-        }
-        let total_engagement: f32 = engagement.values().map(|weight| weight.abs()).sum();
-
-        let candidates: Vec<(usize, f32)> = (0..self.items.len())
+        let eligible: Vec<usize> = (0..self.items.len())
             .filter(|&position| {
                 let media = &self.items[position].media;
                 (kinds.is_empty() || kinds.contains(&media.kind))
                     && matches!(media.kind, MediaKind::Video | MediaKind::Image)
                     && !exclude.contains(&media.id)
             })
-            .map(|position| {
-                let affinity = if total_engagement > 0.0 {
-                    engagement
-                        .iter()
-                        .map(|(&viewed, &weight)| weight * self.similarity(position, viewed))
-                        .sum::<f32>()
-                        / total_engagement
-                } else {
-                    0.0
-                };
-                let freshness = (-self.items[position].age_days / 30.0).exp();
-                let novelty = match last_seen.get(&position) {
-                    None => 1.0,
-                    Some(&days) if days < 3.0 => 0.0,
-                    Some(_) => 0.4,
-                };
-                // A little deterministic jitter keeps ties from always landing in the same order...
-                let jitter = ((self.items[position].media.id.wrapping_mul(2_654_435_761) % 1000) as f32) / 50_000.0;
+            .collect();
+        // Seen in the last day: held back, unless that's all there is.
+        let resting = |position: &usize| seen.get(position).is_some_and(|seen| seen.days_ago < RESTING_DAYS);
+        let rested: Vec<usize> = eligible.iter().copied().filter(|position| !resting(position)).collect();
+        let pool = if rested.len() >= limit { rested } else { eligible };
 
-                (position, 0.55 * affinity + 0.25 * freshness + 0.20 * novelty + jitter)
+        // (position, liked score, discovery score)
+        let scored: Vec<(usize, f32, f32)> = pool
+            .into_iter()
+            .map(|position| {
+                let item = &self.items[position];
+                let affinity = self.affinity(position, &taste);
+                let freshness = (-item.age_days / 10.0).exp();
+                let novelty = match seen.get(&position) {
+                    None => 1.0,
+                    // Comes back over a few weeks, and more slowly the more it's been seen.
+                    Some(seen) => (1.0 - (-seen.days_ago / 14.0).exp()) / (1.0 + 0.6 * seen.times),
+                };
+                let liked = 0.45 * affinity + 0.20 * freshness + 0.35 * novelty + 0.12 * random.unit();
+                let discovery = 0.55 * novelty + 0.30 * freshness + 0.15 * random.unit();
+                (position, liked, discovery)
             })
             .collect();
 
-        self.diversify(candidates, limit, 0.75)
+        self.feed_order(scored, limit)
+    }
+
+    /// The taste profile and what was seen when, from the owner's views.
+    fn taste(&self, views: &[MediaView]) -> (Taste, HashMap<usize, Seen>) {
+        let now = laravel::now().timestamp().as_second();
+        let mut weights: HashMap<usize, f32> = HashMap::new();
+        let mut seen: HashMap<usize, Seen> = HashMap::new();
+
+        for view in views {
+            let Some(&position) = self.index.get(&view.media_id) else {
+                continue;
+            };
+            let days_ago = ((now - view.created_at.as_second()).max(0) as f32) / 86_400.0;
+            let completion = match view.duration.filter(|duration| *duration > 0.0) {
+                Some(duration) => (view.seconds / duration).clamp(0.0, 1.0) as f32,
+                // Images have no length: a few seconds of looking is full attention...
+                None => (view.seconds / 4.0).clamp(0.0, 1.0) as f32,
+            };
+            let signal = if view.skipped || view.seconds < 1.5 {
+                -0.6
+            } else {
+                0.2 + completion
+            };
+            *weights.entry(position).or_default() += signal * (-days_ago / TASTE_DAYS).exp();
+
+            let entry = seen.entry(position).or_insert(Seen {
+                days_ago: f32::MAX,
+                times: 0.0,
+            });
+            entry.days_ago = entry.days_ago.min(days_ago);
+            entry.times += (-days_ago / TASTE_DAYS).exp();
+        }
+
+        let mut embedding: Option<Vec<f32>> = None;
+        let mut tags: HashMap<u32, f32> = HashMap::new();
+        let mut folders: HashMap<u64, f32> = HashMap::new();
+        for (&position, &weight) in &weights {
+            let item = &self.items[position];
+            // Skips push away, but less than enjoyment pulls.
+            let weight = if weight < 0.0 { weight * 0.5 } else { weight };
+            if let Some(vector) = &item.embedding {
+                let sum = embedding.get_or_insert_with(|| vec![0.0; vector.len()]);
+                if sum.len() == vector.len() {
+                    sum.iter_mut()
+                        .zip(vector.iter())
+                        .for_each(|(total, value)| *total += weight * value);
+                }
+            }
+            for &(tag, value) in &item.tags {
+                *tags.entry(tag).or_default() += weight * value;
+            }
+            if let Some(folder) = item.media.folder_id {
+                *folders.entry(folder).or_default() += weight;
+            }
+        }
+
+        let embedding = embedding.and_then(|mut vector| {
+            let norm = dot(&vector, &vector).sqrt();
+            (norm > 0.0).then(|| {
+                vector.iter_mut().for_each(|value| *value /= norm);
+                vector
+            })
+        });
+        let tag_norm = tags.values().map(|value| value * value).sum::<f32>().sqrt();
+        let strongest = folders.values().map(|value| value.abs()).fold(0.0, f32::max);
+        if strongest > 0.0 {
+            folders.values_mut().for_each(|value| *value /= strongest);
+        }
+
+        (
+            Taste {
+                embedding,
+                tags,
+                tag_norm,
+                folders,
+            },
+            seen,
+        )
+    }
+
+    /// How well an item matches the taste profile, from 0 to 1.
+    fn affinity(&self, position: usize, taste: &Taste) -> f32 {
+        let item = &self.items[position];
+        let mut score = 0.0;
+        let mut weight = 0.0;
+
+        if let (Some(profile), Some(vector)) = (&taste.embedding, &item.embedding)
+            && profile.len() == vector.len()
+        {
+            // The profile is a mean, so its cosines run lower than two real images'.
+            score += 0.6 * ((dot(profile, vector) - 0.2) / 0.5).clamp(0.0, 1.0);
+            weight += 0.6;
+        }
+        if taste.tag_norm > 0.0 && !item.tags.is_empty() {
+            let overlap: f32 = item
+                .tags
+                .iter()
+                .filter_map(|(tag, value)| taste.tags.get(tag).map(|liked| liked * value))
+                .sum();
+            score += 0.3 * (overlap / taste.tag_norm).clamp(0.0, 1.0);
+            weight += 0.3;
+        }
+        if !taste.folders.is_empty() {
+            let folder = item
+                .media
+                .folder_id
+                .and_then(|id| taste.folders.get(&id))
+                .copied()
+                .unwrap_or(0.0);
+            score += 0.1 * folder.clamp(0.0, 1.0);
+            weight += 0.1;
+        }
+
+        if weight > 0.0 { score / weight } else { 0.0 }
+    }
+
+    /// Maximal marginal relevance over the liked score, with every third slot taken by the best
+    /// discovery pick instead.
+    fn feed_order(&self, mut scored: Vec<(usize, f32, f32)>, limit: usize) -> Vec<Media> {
+        let mut picked: Vec<usize> = Vec::new();
+
+        while picked.len() < limit && !scored.is_empty() {
+            let discovering = (picked.len() + 1) % DISCOVERY_EVERY == 0;
+            // Only the strongest few are worth comparing against what's been picked.
+            if discovering {
+                scored.sort_by(|a, b| b.2.total_cmp(&a.2));
+            } else {
+                scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+            }
+            let window = scored.len().min(limit * 4);
+
+            let (best, _) = scored[..window]
+                .iter()
+                .enumerate()
+                .map(|(slot, &(position, liked, discovery))| {
+                    let redundancy = picked
+                        .iter()
+                        .map(|&chosen| self.similarity(position, chosen))
+                        .fold(0.0, f32::max);
+                    let relevance = if discovering { discovery } else { liked };
+                    (slot, 0.72 * relevance - 0.28 * redundancy)
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .expect("candidates");
+
+            picked.push(scored.remove(best).0);
+        }
+
+        picked
+            .into_iter()
+            .map(|position| self.items[position].media.clone())
+            .collect()
     }
 
     /// Maximal marginal relevance: repeatedly take the candidate with the best mix of its own
     /// score and dissimilarity to what's already been picked.
-    fn diversify(&self, mut candidates: Vec<(usize, f32)>, limit: usize, relevance: f32) -> Vec<Media> {
+    fn diversify(&self, mut candidates: Vec<(usize, f32)>, limit: usize, relevance: f32) -> Vec<usize> {
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
         candidates.truncate(limit * 6);
 
@@ -230,9 +389,51 @@ impl Catalog {
         }
 
         picked
-            .into_iter()
-            .map(|position| self.items[position].media.clone())
-            .collect()
+    }
+}
+
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// CLIP cosines between unrelated images sit around 0.4-0.5, so stretch the useful range.
+fn look(cosine: f32) -> f32 {
+    ((cosine - 0.45) / 0.5).clamp(0.0, 1.0)
+}
+
+/// Cosine of two normalised, id-sorted tag lists, walked together.
+fn tag_overlap(a: &[(u32, f32)], b: &[(u32, f32)]) -> f32 {
+    let (mut i, mut j, mut sum) = (0, 0, 0.0);
+    while i < a.len() && j < b.len() {
+        match a[i].0.cmp(&b[j].0) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                sum += a[i].1 * b[j].1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    sum
+}
+
+/// A small, fast generator (splitmix64) seeded from the OS, for the feed's per-request shuffle.
+struct Random(u64);
+
+impl Random {
+    fn new() -> Self {
+        Self(OsRng.next_u64())
+    }
+
+    /// A number in `0..1`.
+    fn unit(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        (z >> 40) as f32 / (1u64 << 24) as f32
     }
 }
 

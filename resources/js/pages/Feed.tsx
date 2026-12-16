@@ -21,6 +21,7 @@ import {
     PlayIcon,
     RotateCcwIcon,
     RotateCwIcon,
+    ShuffleIcon,
     SparklesIcon,
     Volume2Icon,
     VolumeXIcon,
@@ -37,7 +38,7 @@ interface Props {
 }
 
 /** How close to the end the next batch is fetched. */
-const PREFETCH_AT = 3;
+const PREFETCH_AT = 5;
 /** Leaving sooner than this counts as a skip, which the recommender reads as "less of this". */
 const SKIP_UNDER = 1.5;
 /** Items further than this from the one on screen render as empty slides. */
@@ -177,6 +178,11 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
         router.get('/feed', value === 'all' ? {} : { kind: value }, { preserveState: false });
     };
 
+    /** A whole new lineup: the recommender shuffles each time and holds back what you just saw. */
+    const freshPicks = () => {
+        router.get('/feed', kind ? { kind } : {}, { preserveState: false, preserveScroll: false });
+    };
+
     return (
         <AppShell title="For you" folders={folders} fill>
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -187,6 +193,11 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
+                    {items.length ? (
+                        <Button variant="ghost" size="sm" onClick={freshPicks}>
+                            <ShuffleIcon data-icon="inline-start" /> New picks
+                        </Button>
+                    ) : null}
                     <Tabs value={kind ?? 'all'} onValueChange={(value) => switchKind(String(value))}>
                         <TabsList>
                             <TabsTrigger value="all">All</TabsTrigger>

@@ -5,7 +5,8 @@ use crate::models::{Folder, Media, MediaKind, MediaView};
 use crate::services::recommender::Catalog;
 use crate::support::keyring;
 
-const BATCH: usize = 8;
+/// Items per batch: enough to scroll a while between requests.
+const BATCH: usize = 12;
 
 #[laravel::query]
 pub struct FeedQuery {

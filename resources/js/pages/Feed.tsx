@@ -138,7 +138,8 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
         const observer = new IntersectionObserver(
             (entries) => {
                 // A slide shown full screen has left the scroller; what's behind it isn't playing.
-                if (document.fullscreenElement?.hasAttribute('data-index')) return;
+                const shown = document.fullscreenElement;
+                if (shown instanceof HTMLVideoElement || shown?.hasAttribute('data-index')) return;
                 for (const entry of entries) {
                     if (entry.isIntersecting) setActive(Number((entry.target as HTMLElement).dataset.index));
                 }
@@ -297,7 +298,6 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
     const playing = useRef(active);
     playing.current = active;
     const video = useRef<HTMLVideoElement>(null);
-    const slide = useRef<HTMLElement>(null);
     const [paused, setPaused] = useState(false);
     const [jump, setJump] = useState<{ side: 'back' | 'forward'; key: number } | null>(null);
     const taps = useRef<{ at: number; side: 'back' | 'forward' | null; timer?: number }>({ at: 0, side: null });
@@ -406,19 +406,28 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
         return () => window.clearTimeout(timer);
     }, [jump]);
 
-    const slideFullscreen = useFullscreen(slide);
-
     /**
-     * The slide full screen, with its timeline, taps and an exit button. iPhones can only show the
-     * video element itself full screen, with their own player controls.
+     * The video full screen the device's own way, with its native controls; they hide again once
+     * it's back in the feed. Leaving returns to the full screen feed when it came from there.
      */
-    const toggleFullscreen = () => {
-        if (slide.current?.requestFullscreen) {
-            slideFullscreen.toggle();
-            return;
-        }
-        const element = video.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-        element?.webkitEnterFullscreen?.();
+    const playFullscreen = () => {
+        const element = video.current as
+            | (HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitDisplayingFullscreen?: boolean })
+            | null;
+        if (!element) return;
+
+        element.controls = true;
+        const back = () => {
+            if (document.fullscreenElement === element || element.webkitDisplayingFullscreen) return;
+            element.controls = false;
+            document.removeEventListener('fullscreenchange', back);
+            element.removeEventListener('webkitendfullscreen', back);
+        };
+        document.addEventListener('fullscreenchange', back);
+        element.addEventListener('webkitendfullscreen', back);
+
+        if (element.requestFullscreen) void element.requestFullscreen().catch(back);
+        else element.webkitEnterFullscreen?.();
     };
 
     const togglePlay = () => {
@@ -435,7 +444,6 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
 
     return (
         <section
-            ref={slide}
             data-index={index}
             aria-label={media.title}
             className="relative flex h-full w-full snap-start snap-always items-center justify-center overflow-hidden bg-black"
@@ -608,28 +616,16 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
                                     variant="secondary"
                                     size="icon"
                                     className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
-                                    aria-label={slideFullscreen.on ? 'Exit full screen' : 'Full screen'}
-                                    onClick={toggleFullscreen}
+                                    aria-label="Play full screen"
+                                    onClick={playFullscreen}
                                 >
-                                    {slideFullscreen.on ? <Minimize2Icon /> : <ExpandIcon />}
+                                    <ExpandIcon />
                                 </Button>
                             ) : null}
                         </div>
                     </div>
 
                     {media.kind === 'video' && near ? <Timeline video={video} active={active} /> : null}
-
-                    {slideFullscreen.on ? (
-                        <Button
-                            variant="secondary"
-                            size="icon"
-                            onClick={toggleFullscreen}
-                            aria-label="Exit full screen"
-                            className="absolute top-4 right-4 z-50 bg-white/15 text-white backdrop-blur hover:bg-white/25"
-                        >
-                            <Minimize2Icon />
-                        </Button>
-                    ) : null}
 
                     {folder ? (
                         <Badge

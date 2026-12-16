@@ -603,15 +603,17 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
                                     {muted ? <VolumeXIcon /> : <Volume2Icon />}
                                 </Button>
                             ) : null}
-                            <Button
-                                variant="secondary"
-                                size="icon"
-                                className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
-                                aria-label={slideFullscreen.on ? 'Exit full screen' : 'Full screen'}
-                                onClick={toggleFullscreen}
-                            >
-                                {slideFullscreen.on ? <Minimize2Icon /> : <ExpandIcon />}
-                            </Button>
+                            {media.kind === 'video' ? (
+                                <Button
+                                    variant="secondary"
+                                    size="icon"
+                                    className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
+                                    aria-label={slideFullscreen.on ? 'Exit full screen' : 'Full screen'}
+                                    onClick={toggleFullscreen}
+                                >
+                                    {slideFullscreen.on ? <Minimize2Icon /> : <ExpandIcon />}
+                                </Button>
+                            ) : null}
                         </div>
                     </div>
 

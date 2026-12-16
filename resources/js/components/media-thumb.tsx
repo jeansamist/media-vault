@@ -15,6 +15,8 @@ interface MediaThumbProps {
     priority?: boolean;
     /** `contain` shows the whole picture at its own shape inside the frame; `cover` fills it. */
     fit?: 'cover' | 'contain';
+    /** Drive the preview from outside, for tiles whose link overlay sits above the thumbnail. */
+    hovered?: boolean;
 }
 
 /** How long the pointer rests before a hover preview is fetched, so sweeping across a grid fetches nothing. */
@@ -35,6 +37,7 @@ const MediaThumb = ({
     preview = true,
     priority = false,
     fit = 'cover',
+    hovered,
 }: MediaThumbProps) => {
     const fitClass = fit === 'contain' ? 'object-contain' : 'object-cover';
     const src = hasThumbnail(media) ? thumbnailUrl(media) : null;
@@ -56,6 +59,13 @@ const MediaThumb = ({
         },
         [],
     );
+
+    useEffect(() => {
+        if (hovered === undefined) return;
+        if (hovered) startPreview();
+        else stopPreview();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hovered, canPreview]);
 
     const startPreview = () => {
         if (!canPreview || intent.current !== null) return;

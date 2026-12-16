@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import type { Media } from '@/types/vault';
 import { Link } from '@inertiajs/react';
 import { CheckIcon, PlayIcon, Trash2Icon } from 'lucide-react';
+import { useState } from 'react';
 
 /** Only items with a real thumbnail are worth a big tile. */
 const hasPicture = (media: Media) =>
@@ -183,6 +184,7 @@ const BentoTile = ({
     onTrash?: (id: number) => void;
 }) => {
     const Icon = KIND_ICONS[media.kind];
+    const [hovered, setHovered] = useState(false);
     const length = formatDuration(media.duration);
     const subtitle = [media.kind === 'video' ? 'Video' : 'Photo', length, media.tags[0] ? `#${media.tags[0]}` : null]
         .filter(Boolean)
@@ -190,7 +192,13 @@ const BentoTile = ({
 
     return (
         <ContextMenu>
-            <ContextMenuTrigger className={cn('group relative block min-h-0 rounded-2xl', className)}>
+            <ContextMenuTrigger
+                className={cn('group relative block min-h-0 rounded-2xl', className)}
+                onPointerEnter={() => setHovered(true)}
+                onPointerLeave={() => setHovered(false)}
+                onFocus={() => setHovered(true)}
+                onBlur={() => setHovered(false)}
+            >
                 <Card
                     className={cn(
                         'group relative size-full gap-0 overflow-hidden rounded-2xl border-none p-0 ring-0',
@@ -217,6 +225,7 @@ const BentoTile = ({
                         media={media}
                         showDuration={false}
                         priority={large}
+                        hovered={hovered}
                         className="size-full transition-transform duration-500 group-hover:scale-105 motion-reduce:transition-none"
                     />
                     {onToggle ? (

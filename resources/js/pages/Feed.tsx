@@ -109,12 +109,36 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
         if (items.length && active >= items.length - PREFETCH_AT) void loadMore();
     }, [active, items.length, loadMore]);
 
+    const current = useRef(active);
+    current.current = active;
+
+    // Going in or out of full screen resizes the feed (or lifts a slide out of it), which would
+    // leave it scrolled to another item: put the one you were on back in place, at once.
+    useEffect(() => {
+        const root = scroller.current;
+        if (!root) return;
+        const align = () => {
+            const target = root.querySelector<HTMLElement>(`[data-index="${current.current}"]`);
+            if (target) root.scrollTop = target.offsetTop;
+        };
+        const resize = new ResizeObserver(align);
+        resize.observe(root);
+        const change = () => requestAnimationFrame(align);
+        document.addEventListener('fullscreenchange', change);
+        return () => {
+            resize.disconnect();
+            document.removeEventListener('fullscreenchange', change);
+        };
+    }, [items.length]);
+
     // The item more than half on screen is the one playing...
     useEffect(() => {
         const root = scroller.current;
         if (!root) return;
         const observer = new IntersectionObserver(
             (entries) => {
+                // A slide shown full screen has left the scroller; what's behind it isn't playing.
+                if (document.fullscreenElement?.hasAttribute('data-index')) return;
                 for (const entry of entries) {
                     if (entry.isIntersecting) setActive(Number((entry.target as HTMLElement).dataset.index));
                 }
@@ -196,9 +220,9 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                     <div
                         ref={scroller}
                         className={cn(
-                            'mx-auto w-full snap-y snap-mandatory overflow-y-auto overscroll-contain bg-black [scrollbar-width:none]',
+                            'relative mx-auto w-full snap-y snap-mandatory overflow-y-auto overscroll-contain bg-black [scrollbar-width:none]',
                             fullscreen.on
-                                ? 'h-svh max-w-[min(100%,calc(100svh*9/16+16rem))]'
+                                ? 'h-svh'
                                 : 'h-[calc(100svh-9rem)] max-w-[min(100%,calc((100svh-9rem)*9/16+8rem))] rounded-2xl shadow-xl md:h-[calc(100svh-10rem)]',
                         )}
                         aria-label="Feed"

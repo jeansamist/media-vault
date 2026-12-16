@@ -9,17 +9,23 @@ import { getJson } from '@/lib/json';
 import { hasThumbnail, recordView, streamUrl, thumbnailUrl } from '@/lib/media';
 import type { Folder, Media } from '@/types/vault';
 import { Link, router } from '@inertiajs/react';
+import { formatDuration } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import {
-    ArrowUpRightIcon,
+    ExpandIcon,
     FilmIcon,
     FolderIcon,
     ImageIcon,
+    Maximize2Icon,
+    Minimize2Icon,
     PlayIcon,
+    RotateCcwIcon,
+    RotateCwIcon,
     SparklesIcon,
     Volume2Icon,
     VolumeXIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 type FeedKind = 'video' | 'image' | null;
 
@@ -36,6 +42,27 @@ const PREFETCH_AT = 3;
 const SKIP_UNDER = 1.5;
 /** Items further than this from the one on screen render as empty slides. */
 const MOUNTED_WITHIN = 3;
+/** A double tap on either side of a video jumps this far. */
+const SEEK_SECONDS = 10;
+/** Two taps closer than this are a double tap. */
+const DOUBLE_TAP_MS = 280;
+
+/** Whether `element` is the one shown full screen, kept in step with the browser. */
+const useFullscreen = (element: React.RefObject<HTMLElement | null>) => {
+    const [on, setOn] = useState(false);
+    useEffect(() => {
+        const change = () => setOn(Boolean(element.current) && document.fullscreenElement === element.current);
+        document.addEventListener('fullscreenchange', change);
+        return () => document.removeEventListener('fullscreenchange', change);
+    }, [element]);
+
+    const toggle = useCallback(() => {
+        if (document.fullscreenElement) void document.exitFullscreen();
+        else void element.current?.requestFullscreen?.().catch(() => undefined);
+    }, [element]);
+
+    return { on, toggle };
+};
 
 export default function Feed({ items: initial, kind, folders = [] }: Props) {
     const [items, setItems] = useState(initial);
@@ -44,6 +71,8 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
     const [loading, setLoading] = useState(false);
     const [exhausted, setExhausted] = useState(false);
     const scroller = useRef<HTMLDivElement>(null);
+    const stage = useRef<HTMLDivElement>(null);
+    const fullscreen = useFullscreen(stage);
 
     useEffect(() => {
         setItems(initial);
@@ -109,10 +138,11 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                 scrollTo(Math.max(active - 1, 0));
             }
             if (event.key === 'm') setMuted((value) => !value);
+            if (event.key === 'f') fullscreen.toggle();
         };
         window.addEventListener('keydown', key);
         return () => window.removeEventListener('keydown', key);
-    }, [active, items.length, scrollTo]);
+    }, [active, items.length, scrollTo, fullscreen]);
 
     const switchKind = (value: string) => {
         router.get('/feed', value === 'all' ? {} : { kind: value }, { preserveState: false });
@@ -124,44 +154,69 @@ export default function Feed({ items: initial, kind, folders = [] }: Props) {
                 <div className="flex min-w-0 items-baseline gap-3">
                     <h1 className="text-xl font-semibold tracking-tight">For you</h1>
                     <p className="hidden text-sm text-muted-foreground md:block">
-                        Picked from what you watch and keep. Scroll, or use ↑ ↓ and M to mute.
+                        Picked from what you watch and keep. Scroll, or use ↑ ↓, M to mute and F for full screen.
                     </p>
                 </div>
-                <Tabs value={kind ?? 'all'} onValueChange={(value) => switchKind(String(value))}>
-                    <TabsList>
-                        <TabsTrigger value="all">All</TabsTrigger>
-                        <TabsTrigger value="video">
-                            <FilmIcon /> Videos
-                        </TabsTrigger>
-                        <TabsTrigger value="image">
-                            <ImageIcon /> Photos
-                        </TabsTrigger>
-                    </TabsList>
-                </Tabs>
+                <div className="flex items-center gap-2">
+                    <Tabs value={kind ?? 'all'} onValueChange={(value) => switchKind(String(value))}>
+                        <TabsList>
+                            <TabsTrigger value="all">All</TabsTrigger>
+                            <TabsTrigger value="video">
+                                <FilmIcon /> Videos
+                            </TabsTrigger>
+                            <TabsTrigger value="image">
+                                <ImageIcon /> Photos
+                            </TabsTrigger>
+                        </TabsList>
+                    </Tabs>
+                    {items.length ? (
+                        <Button variant="outline" size="sm" onClick={fullscreen.toggle}>
+                            <Maximize2Icon data-icon="inline-start" /> Full screen
+                        </Button>
+                    ) : null}
+                </div>
             </div>
             {items.length ? (
-                <div
-                    ref={scroller}
-                    className="mx-auto h-[calc(100svh-9rem)] w-full max-w-[min(100%,calc((100svh-9rem)*9/16+8rem))] snap-y snap-mandatory overflow-y-auto overscroll-contain rounded-2xl bg-black shadow-xl [scrollbar-width:none] md:h-[calc(100svh-10rem)]"
-                    aria-label="Feed"
-                >
-                    {items.map((item, index) => (
-                        <FeedItem
-                            key={item.id}
-                            media={item}
-                            folder={folders.find((folder) => folder.id === item.folder_id)}
-                            index={index}
-                            distance={index - active}
-                            muted={muted}
-                            onToggleMute={() => setMuted((value) => !value)}
-                        />
-                    ))}
-                    <div className="flex h-24 snap-end items-center justify-center text-sm text-white/60">
-                        {loading ? (
-                            <Spinner />
-                        ) : exhausted ? (
-                            'That’s everything for now. Add more and come back.'
-                        ) : null}
+                <div ref={stage} className={cn('relative mx-auto w-full', fullscreen.on && 'bg-black')}>
+                    {fullscreen.on ? (
+                        <Button
+                            variant="secondary"
+                            size="icon"
+                            onClick={fullscreen.toggle}
+                            aria-label="Exit full screen"
+                            className="absolute top-4 right-4 z-50 bg-white/15 text-white backdrop-blur hover:bg-white/25"
+                        >
+                            <Minimize2Icon />
+                        </Button>
+                    ) : null}
+                    <div
+                        ref={scroller}
+                        className={cn(
+                            'mx-auto w-full snap-y snap-mandatory overflow-y-auto overscroll-contain bg-black [scrollbar-width:none]',
+                            fullscreen.on
+                                ? 'h-svh max-w-[min(100%,calc(100svh*9/16+16rem))]'
+                                : 'h-[calc(100svh-9rem)] max-w-[min(100%,calc((100svh-9rem)*9/16+8rem))] rounded-2xl shadow-xl md:h-[calc(100svh-10rem)]',
+                        )}
+                        aria-label="Feed"
+                    >
+                        {items.map((item, index) => (
+                            <FeedItem
+                                key={item.id}
+                                media={item}
+                                folder={folders.find((folder) => folder.id === item.folder_id)}
+                                index={index}
+                                distance={index - active}
+                                muted={muted}
+                                onToggleMute={() => setMuted((value) => !value)}
+                            />
+                        ))}
+                        <div className="flex h-24 snap-end items-center justify-center text-sm text-white/60">
+                            {loading ? (
+                                <Spinner />
+                            ) : exhausted ? (
+                                'That’s everything for now. Add more and come back.'
+                            ) : null}
+                        </div>
                     </div>
                 </div>
             ) : (
@@ -216,7 +271,10 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
     const near = Math.abs(distance) <= 1;
     const poster = hasThumbnail(media) ? thumbnailUrl(media) : undefined;
     const video = useRef<HTMLVideoElement>(null);
+    const slide = useRef<HTMLElement>(null);
     const [paused, setPaused] = useState(false);
+    const [jump, setJump] = useState<{ side: 'back' | 'forward'; key: number } | null>(null);
+    const taps = useRef<{ at: number; side: 'back' | 'forward' | null; timer?: number }>({ at: 0, side: null });
     const shownAt = useRef<number | null>(null);
 
     // Play when on screen, rewind and stop when scrolled away...
@@ -267,6 +325,44 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
         };
     }, [active, media]);
 
+    /** One tap plays or pauses; two quick taps on a side jump back or forward. */
+    const tap = (side: 'back' | 'forward' | null) => {
+        const now = Date.now();
+        const last = taps.current;
+        if (side && last.side === side && now - last.at < DOUBLE_TAP_MS) {
+            window.clearTimeout(last.timer);
+            taps.current = { at: 0, side: null };
+            const element = video.current;
+            if (!element) return;
+            const length = Number.isFinite(element.duration) ? element.duration : Infinity;
+            element.currentTime = Math.min(
+                Math.max(0, element.currentTime + (side === 'back' ? -SEEK_SECONDS : SEEK_SECONDS)),
+                length,
+            );
+            setJump({ side, key: now });
+            return;
+        }
+        window.clearTimeout(last.timer);
+        taps.current = { at: now, side, timer: window.setTimeout(togglePlay, side ? DOUBLE_TAP_MS : 0) };
+    };
+
+    useEffect(() => {
+        if (!jump) return;
+        const timer = window.setTimeout(() => setJump(null), 650);
+        return () => window.clearTimeout(timer);
+    }, [jump]);
+
+    /** The video alone, full screen (iPhones only allow the video element itself). */
+    const fullscreenVideo = () => {
+        const element = video.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+        if (element) {
+            if (element.requestFullscreen) void element.requestFullscreen().catch(() => undefined);
+            else element.webkitEnterFullscreen?.();
+            return;
+        }
+        void slide.current?.requestFullscreen?.().catch(() => undefined);
+    };
+
     const togglePlay = () => {
         const element = video.current;
         if (!element) return;
@@ -281,8 +377,9 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
 
     return (
         <section
+            ref={slide}
             data-index={index}
-            className="relative flex h-full w-full snap-start snap-always items-center justify-center overflow-hidden"
+            className="relative flex h-full w-full snap-start snap-always items-center justify-center overflow-hidden bg-black"
         >
             {near && poster ? (
                 <img
@@ -305,8 +402,7 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
                     playsInline
                     // The next one buffers ahead so it starts the moment it snaps in.
                     preload={active || distance === 1 ? 'auto' : near ? 'metadata' : 'none'}
-                    onClick={togglePlay}
-                    className="relative z-10 max-h-full max-w-full cursor-pointer object-contain"
+                    className="relative z-10 max-h-full max-w-full object-contain"
                 />
             ) : near ? (
                 <img
@@ -318,22 +414,64 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
                 />
             ) : null}
 
+            {media.kind === 'video' ? (
+                // Invisible tap zones: the sides jump on a double tap, the middle only plays and pauses.
+                <div className="absolute inset-0 z-20 grid grid-cols-[1fr_1.2fr_1fr]">
+                    <button type="button" aria-label="Double tap to go back 10 seconds" onClick={() => tap('back')} />
+                    <button type="button" aria-label={paused ? 'Play' : 'Pause'} onClick={() => tap(null)} />
+                    <button
+                        type="button"
+                        aria-label="Double tap to go forward 10 seconds"
+                        onClick={() => tap('forward')}
+                    />
+                </div>
+            ) : null}
+
+            {jump ? (
+                <div
+                    key={jump.key}
+                    aria-hidden
+                    className={cn(
+                        'pointer-events-none absolute inset-y-0 z-20 flex w-2/5 animate-in items-center justify-center bg-white/10 duration-200 fade-in',
+                        jump.side === 'back' ? 'left-0 rounded-r-[50%]' : 'right-0 rounded-l-[50%]',
+                    )}
+                >
+                    <span className="flex flex-col items-center gap-1 text-sm font-semibold text-white">
+                        {jump.side === 'back' ? (
+                            <RotateCcwIcon className="size-7" />
+                        ) : (
+                            <RotateCwIcon className="size-7" />
+                        )}
+                        {jump.side === 'back' ? `−${SEEK_SECONDS}s` : `+${SEEK_SECONDS}s`}
+                    </span>
+                </div>
+            ) : null}
+
             {media.kind === 'video' && paused ? (
-                <button
-                    type="button"
-                    onClick={togglePlay}
-                    aria-label="Play"
-                    className="absolute inset-0 z-20 flex items-center justify-center bg-black/20"
+                <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/20"
                 >
                     <span className="flex size-16 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur">
                         <PlayIcon className="size-7 translate-x-0.5 fill-current" />
                     </span>
-                </button>
+                </div>
             ) : null}
 
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end gap-3 bg-linear-to-t from-black/80 via-black/30 to-transparent p-4 pt-24 text-white">
+            <div
+                className={cn(
+                    'pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end gap-3 bg-linear-to-t from-black/80 via-black/30 to-transparent p-4 pt-24 text-white',
+                    media.kind === 'video' && 'pb-7',
+                )}
+            >
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <p className="line-clamp-2 font-medium text-balance">{media.title}</p>
+                    <Link
+                        href={`/media/${media.id}`}
+                        prefetch
+                        className="pointer-events-auto line-clamp-2 self-start font-medium text-balance hover:underline"
+                    >
+                        {media.title}
+                    </Link>
                     {media.tags.length ? (
                         <div className="flex flex-wrap gap-1">
                             {media.tags.slice(0, 5).map((tag) => (
@@ -360,14 +498,15 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
                         variant="secondary"
                         size="icon"
                         className="bg-white/15 text-white backdrop-blur hover:bg-white/25"
-                        aria-label="Open details"
-                        render={<Link href={`/media/${media.id}`} prefetch />}
-                        nativeButton={false}
+                        aria-label={media.kind === 'video' ? 'Play full screen' : 'View full screen'}
+                        onClick={fullscreenVideo}
                     >
-                        <ArrowUpRightIcon />
+                        <ExpandIcon />
                     </Button>
                 </div>
             </div>
+
+            {media.kind === 'video' && near ? <Timeline video={video} active={active} /> : null}
 
             {folder ? (
                 <Badge
@@ -379,5 +518,93 @@ const FeedSlide = ({ media, folder, index, distance, muted, onToggleMute }: Feed
                 </Badge>
             ) : null}
         </section>
+    );
+};
+
+/**
+ * The video's progress along the bottom of the slide: tap or drag anywhere on it to seek. It
+ * thickens and shows the time while you're on it.
+ */
+const Timeline = ({ video, active }: { video: React.RefObject<HTMLVideoElement | null>; active: boolean }) => {
+    const [time, setTime] = useState(0);
+    const [length, setLength] = useState(0);
+    const [buffered, setBuffered] = useState(0);
+    const [scrubbing, setScrubbing] = useState(false);
+    const bar = useRef<HTMLDivElement>(null);
+
+    // Smooth while playing: read the position every frame, only while this slide is on screen.
+    useEffect(() => {
+        const element = video.current;
+        if (!element || !active) return;
+        let frame = 0;
+        const read = () => {
+            setTime(element.currentTime);
+            if (Number.isFinite(element.duration)) setLength(element.duration);
+            const ranges = element.buffered;
+            if (ranges.length) setBuffered(ranges.end(ranges.length - 1));
+            frame = requestAnimationFrame(read);
+        };
+        frame = requestAnimationFrame(read);
+        return () => cancelAnimationFrame(frame);
+    }, [video, active]);
+
+    const seek = (event: ReactPointerEvent) => {
+        const element = video.current;
+        const box = bar.current?.getBoundingClientRect();
+        if (!element || !box || !length) return;
+        const ratio = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+        element.currentTime = ratio * length;
+        setTime(element.currentTime);
+    };
+
+    const progress = length ? (time / length) * 100 : 0;
+    const loaded = length ? (buffered / length) * 100 : 0;
+
+    return (
+        <div
+            ref={bar}
+            role="slider"
+            aria-label="Seek"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(length)}
+            aria-valuenow={Math.round(time)}
+            tabIndex={-1}
+            className="group/timeline absolute inset-x-0 bottom-0 z-40 flex h-6 cursor-pointer touch-none items-end"
+            onPointerDown={(event) => {
+                event.currentTarget.setPointerCapture(event.pointerId);
+                setScrubbing(true);
+                seek(event);
+            }}
+            onPointerMove={(event) => {
+                if (scrubbing) seek(event);
+            }}
+            onPointerUp={() => setScrubbing(false)}
+            onPointerCancel={() => setScrubbing(false)}
+        >
+            <span
+                className={cn(
+                    'pointer-events-none absolute bottom-3 left-3 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums opacity-0 transition-opacity group-hover/timeline:opacity-100',
+                    scrubbing && 'opacity-100',
+                )}
+            >
+                {formatDuration(time) ?? '0:00'} / {formatDuration(length) ?? '0:00'}
+            </span>
+            <div
+                className={cn(
+                    'relative h-1 w-full bg-white/20 transition-[height] group-hover/timeline:h-1.5',
+                    scrubbing && 'h-1.5',
+                )}
+            >
+                <div className="absolute inset-y-0 left-0 bg-white/30" style={{ width: `${loaded}%` }} />
+                <div className="absolute inset-y-0 left-0 bg-white" style={{ width: `${progress}%` }} />
+                <div
+                    className={cn(
+                        'absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 shadow transition-opacity group-hover/timeline:opacity-100',
+                        scrubbing && 'opacity-100',
+                    )}
+                    style={{ left: `${progress}%` }}
+                />
+            </div>
+        </div>
     );
 };
